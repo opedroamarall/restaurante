@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BadgeDollarSign,
@@ -88,6 +88,11 @@ function QrLanding() {
             <option value="mesa_2">Mesa 2</option>
             <option value="mesa_3">Mesa 3</option>
             <option value="mesa_4">Mesa 4</option>
+            <option value="mesa_5">Mesa 5</option>
+            <option value="mesa_6">Mesa 6</option>
+            <option value="mesa_7">Mesa 7</option>
+            <option value="mesa_8">Mesa 8</option>
+            <option value="mesa_9">Mesa 9</option>
           </select>
         </label>
         <img className="qr-image" src={qrUrl} alt={`QR Code ${tableId}`} />
@@ -121,26 +126,44 @@ function CustomerMenu() {
   const [isCallingWaiter, setIsCallingWaiter] = useState(false);
   const [lastCustomerAction, setLastCustomerAction] = useState("");
   const [waiterCalled, setWaiterCalled] = useState(false);
+  const [activeWaiterCallEventId, setActiveWaiterCallEventId] = useState(null);
+  const [hasPendingWaiterCall, setHasPendingWaiterCall] = useState(false);
   const [cartCleared, setCartCleared] = useState(false);
   const [orderSent, setOrderSent] = useState(false);
   const [cartMinimized, setCartMinimized] = useState(false);
 
+  function logoutCustomer() {
+    sessionStorage.removeItem("customer");
+    window.location.href = "/";
+  }
+
   async function loadCustomerData() {
-    const [restaurantData, menuData, orderData] = await Promise.all([
+    const [restaurantData, menuData, orderData, waiterCallStatus] = await Promise.all([
       api("/public/restaurant"),
       api("/public/menu"),
       api(`/public/tables/${tableId}/orders`),
+      api(`/public/tables/${tableId}/waiter-call-status`).catch(() => null),
     ]);
     setRestaurant(restaurantData);
     setMenu(menuData);
     setOrders(orderData);
+    if (
+      waiterCallStatus &&
+      hasPendingWaiterCall &&
+      activeWaiterCallEventId &&
+      waiterCallStatus.last_acknowledged_event_id === activeWaiterCallEventId
+    ) {
+      setNotice("Garcom a caminho da sua mesa.");
+      setLastCustomerAction("Garcom a caminho da sua mesa.");
+      setHasPendingWaiterCall(false);
+    }
   }
 
   useEffect(() => {
     loadCustomerData();
     const timer = setInterval(loadCustomerData, 3500);
     return () => clearInterval(timer);
-  }, [tableId]);
+  }, [tableId, activeWaiterCallEventId, hasPendingWaiterCall]);
 
   async function registerLead(event) {
     event.preventDefault();
@@ -245,10 +268,12 @@ function CustomerMenu() {
     }
     try {
       setIsCallingWaiter(true);
-      await api("/public/waiter-call", {
+      const callResult = await api("/public/waiter-call", {
         method: "POST",
         body: JSON.stringify({ table_id: tableId, customer_id: customer.id, reason: "chamado_mesa" }),
       });
+      setActiveWaiterCallEventId(callResult?.event?.id || null);
+      setHasPendingWaiterCall(true);
       setWaiterCalled(true);
       setNotice("Garcom chamado. Em instantes ele ira ate sua mesa.");
       setLastCustomerAction("Garcom notificado com sucesso. Ele logo aparecera na sua mesa.");
@@ -266,24 +291,34 @@ function CustomerMenu() {
     return byName && byCategory;
   });
   const categoryOrder = ["Entradas", "Acompanhamentos", "Pratos Principais", "Bebidas", "Sobremesas"];
-  const groupedMenu = categoryOrder
+  const knownGroups = categoryOrder
     .map((categoryName) => ({
       categoryName,
       items: filteredMenu.filter((item) => item.category === categoryName),
     }))
     .filter((group) => group.items.length > 0);
+  const extraCategories = [...new Set(filteredMenu.map((item) => item.category))]
+    .filter((categoryName) => !categoryOrder.includes(categoryName))
+    .map((categoryName) => ({
+      categoryName,
+      items: filteredMenu.filter((item) => item.category === categoryName),
+    }));
+  const groupedMenu = [...knownGroups, ...extraCategories];
   const subtotal = Object.values(cart).reduce((sum, item) => sum + item.price * item.quantity, 0);
   const discount = subtotal * 0.05;
   const cartItemsCount = Object.values(cart).reduce((sum, item) => sum + item.quantity, 0);
+  const canSendOrder = cartItemsCount > 0 && !orderSent;
 
   return (
     <main className="customer-shell">
       <header className="customer-header">
-        <div>
+        <div className="sidebar-header">
           <span>Mesa {tableId.replace("mesa_", "")}</span>
           <h1>{restaurant?.name || "Cardapio digital"}</h1>
         </div>
-        <a href="/equipe">Equipe</a>
+        <button type="button" className="customer-header-exit" onClick={logoutCustomer}>
+          Sair
+        </button>
       </header>
 
       {notice && <div className="notice">{notice}</div>}
@@ -402,6 +437,11 @@ function CustomerMenu() {
               <span>Cupom fidelidade (5%) {money(discount)}</span>
               <strong>Total com cupom {money(subtotal - discount)}</strong>
             </div>
+            {canSendOrder && (
+              <button className="primary inline-send-order-btn" onClick={submitOrder} disabled={isSendingOrder}>
+                {isSendingOrder ? "Enviando..." : "Enviar para cozinha"}
+              </button>
+            )}
             {lastCustomerAction && <p className="customer-action-status">{lastCustomerAction}</p>}
 
             <h3>Pedidos da mesa</h3>
@@ -441,7 +481,11 @@ function CustomerMenu() {
                 <div className="customer-cart-sticky-actions">
                   <div className="waiter-call-slot">
                     {waiterCalled && <div className="status-pill">Garcom notificado</div>}
-                    <button className={`secondary action-btn ${isCallingWaiter ? "is-loading" : ""}`} onClick={callWaiter} disabled={isCallingWaiter}>
+                    <button
+                      className={`secondary action-btn ${isCallingWaiter ? "is-loading" : ""} ${waiterCalled ? "is-called" : ""}`}
+                      onClick={callWaiter}
+                      disabled={isCallingWaiter}
+                    >
                       {isCallingWaiter ? "Chamando..." : waiterCalled ? "Chamar novamente" : "Chamar garcom"}
                     </button>
                   </div>
@@ -545,44 +589,70 @@ function Workspace({ token, user, onLogout }) {
   const [notice, setNotice] = useState("");
 
   const canManage = ["admin", "gerente"].includes(user.role);
+  const canReadInventory = ["admin", "gerente", "garcom"].includes(user.role);
   const canCheckout = ["admin", "gerente", "caixa"].includes(user.role);
   const canKitchen = ["admin", "gerente", "garcom"].includes(user.role);
+  const waiterAlertCount = user.role === "garcom" ? state.waiterCalls.length : 0;
+  const [isWaiterAlertsOpen, setIsWaiterAlertsOpen] = useState(false);
+  const waiterCallsInitializedRef = useRef(false);
+  const previousWaiterCallsRef = useRef([]);
 
   async function load() {
-    const common = [
-      api("/tenants/me", {}, token),
-      api("/tables", {}, token),
-      api("/menu", {}, token),
-      api("/orders", {}, token),
-    ];
-    const management = canManage
-      ? [
-          api("/inventory", {}, token),
-          api("/inventory/critical", {}, token),
-          api("/crm/customers", {}, token),
-          api("/crm/events", {}, token),
-          api("/users", {}, token),
-        ]
-      : [];
-    const paymentsReq = [api("/orders/payments", {}, token)];
-    const waiterCallsReq = user.role === "garcom" ? [api("/public/waiter-calls")] : [];
+    try {
+      const common = [
+        api("/tenants/me", {}, token),
+        api("/tables", {}, token),
+        api("/menu", {}, token),
+        api("/orders", {}, token),
+      ];
+      const inventoryReq = canReadInventory ? [api("/inventory", {}, token).catch(() => [])] : [];
+      const criticalReq = canManage ? [api("/inventory/critical", {}, token).catch(() => [])] : [];
+      const crmCustomersReq = canManage ? [api("/crm/customers", {}, token).catch(() => [])] : [];
+      const crmEventsReq = canManage ? [api("/crm/events", {}, token).catch(() => [])] : [];
+      const usersReq = canManage ? [api("/users", {}, token).catch(() => [])] : [];
+      const paymentsReq = [api("/orders/payments", {}, token).catch(() => [])];
+      const waiterCallsReq = user.role === "garcom" ? [api("/public/waiter-calls").catch(() => [])] : [];
 
-    const result = await Promise.all([...common, ...management, ...paymentsReq, ...waiterCallsReq]);
-    const paymentsIndex = common.length + management.length;
-    const waiterCallsIndex = paymentsIndex + 1;
-    setState({
-      tenant: result[0],
-      tables: result[1],
-      menu: result[2],
-      orders: result[3],
-      inventory: canManage ? result[4] : [],
-      critical: canManage ? result[5] : [],
-      customers: canManage ? result[6] : [],
-      events: canManage ? result[7] : [],
-      users: canManage ? result[8] : [],
-      payments: result[paymentsIndex] || [],
-      waiterCalls: user.role === "garcom" ? (result[waiterCallsIndex] || []) : [],
-    });
+      const result = await Promise.all([
+        ...common,
+        ...inventoryReq,
+        ...criticalReq,
+        ...crmCustomersReq,
+        ...crmEventsReq,
+        ...usersReq,
+        ...paymentsReq,
+        ...waiterCallsReq,
+      ]);
+
+      let idx = common.length;
+      const inventoryData = canReadInventory ? (result[idx++] || []) : [];
+      const criticalData = canManage ? (result[idx++] || []) : [];
+      const customersData = canManage ? (result[idx++] || []) : [];
+      const eventsData = canManage ? (result[idx++] || []) : [];
+      const usersData = canManage ? (result[idx++] || []) : [];
+      const paymentsData = result[idx++] || [];
+      const waiterCallsData = user.role === "garcom" ? (result[idx++] || []) : [];
+
+      setState({
+        tenant: result[0],
+        tables: result[1],
+        menu: result[2],
+        orders: result[3],
+        inventory: inventoryData,
+        critical: criticalData,
+        customers: customersData,
+        events: eventsData,
+        users: usersData,
+        payments: paymentsData,
+        waiterCalls: waiterCallsData,
+      });
+    } catch (err) {
+      if (err?.status === 401) {
+        onLogout();
+        return;
+      }
+      setNotice(err?.message || "Falha ao carregar dados da operacao.");
+    }
   }
 
   useEffect(() => {
@@ -591,15 +661,59 @@ function Workspace({ token, user, onLogout }) {
     return () => clearInterval(timer);
   }, [token, user.role]);
 
+  useEffect(() => {
+    if (user.role !== "garcom") return;
+
+    const currentCalls = state.waiterCalls || [];
+    if (currentCalls.length > 0) {
+      setIsWaiterAlertsOpen(true);
+      setActive("operacao");
+    }
+    if (!waiterCallsInitializedRef.current) {
+      waiterCallsInitializedRef.current = true;
+      previousWaiterCallsRef.current = currentCalls;
+      if (currentCalls.length > 0) {
+        const latestExisting = currentCalls[0];
+        const tableNumber = latestExisting?.payload?.table_id?.replace("mesa_", "") || "?";
+        setNotice(`Solicitacao pendente: Mesa ${tableNumber} chamou o garcom.`);
+      }
+      return;
+    }
+
+    const previousIds = new Set((previousWaiterCallsRef.current || []).map((call) => call.id));
+    const newCalls = currentCalls.filter((call) => !previousIds.has(call.id));
+    if (newCalls.length > 0) {
+      const latest = newCalls[0];
+      const tableNumber = latest?.payload?.table_id?.replace("mesa_", "") || "?";
+      setNotice(`Nova solicitacao: Mesa ${tableNumber} chamou o garcom.`);
+      setIsWaiterAlertsOpen(true);
+      setActive("operacao");
+    }
+    previousWaiterCallsRef.current = currentCalls;
+  }, [state.waiterCalls, user.role]);
+
   async function runAction(action, success) {
     try {
       await action();
       setNotice(success);
       await load();
       setTimeout(() => setNotice(""), 2500);
+      return true;
     } catch (err) {
       setNotice(err.message);
+      return false;
     }
+  }
+
+  function acknowledgeWaiterCall(eventId) {
+    setState((prev) => ({
+      ...prev,
+      waiterCalls: prev.waiterCalls.filter((call) => call.id !== eventId),
+    }));
+    return runAction(
+      () => api(`/public/waiter-calls/${eventId}/ack`, { method: "POST" }, token),
+      "Chamado da mesa marcado como atendido.",
+    );
   }
 
   const tabs = useMemo(() => {
@@ -614,7 +728,7 @@ function Workspace({ token, user, onLogout }) {
   }, [canManage, canCheckout, canKitchen]);
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell role-${user.role}`}>
       <aside className="sidebar">
         <div>
           <div className="sidebar-title">
@@ -622,13 +736,51 @@ function Workspace({ token, user, onLogout }) {
             <span>RestoControl</span>
           </div>
           <p>{state.tenant?.name || "Carregando restaurante"}</p>
+          {user.role === "garcom" && (
+            <div className="waiter-alert-box sidebar-alert-box">
+              <button
+                className={`waiter-alert-emoji-btn ${waiterAlertCount > 0 ? "is-active" : ""}`}
+                onClick={() => setIsWaiterAlertsOpen((prev) => !prev)}
+                aria-label="Notificacoes de chamado"
+              >
+                🔔
+              </button>
+              {isWaiterAlertsOpen && (
+                <div className="waiter-alert-popover sidebar-alert-popover">
+                  <h4>Chamados pendentes</h4>
+                  <div className="list">
+                    {state.waiterCalls.map((call) => (
+                      <article key={call.id} className="list-card">
+                        <div>
+                          <strong>Mesa {call.payload.table_id.replace("mesa_", "")}</strong>
+                        </div>
+                        <button className="secondary" onClick={() => acknowledgeWaiterCall(call.id)}>
+                          Atender
+                        </button>
+                      </article>
+                    ))}
+                    {!state.waiterCalls.length && <p className="empty">Nenhum chamado pendente no momento.</p>}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <nav>
           {tabs.map((tab) => {
             const Icon = tab.icon;
             return (
               <button key={tab.id} className={active === tab.id ? "active" : ""} onClick={() => setActive(tab.id)}>
-                <Icon size={18} /> {tab.label}
+                <span className="nav-tab-content">
+                  <span className="nav-tab-left">
+                    <Icon size={18} /> {tab.label}
+                  </span>
+                  {tab.id === "operacao" && waiterAlertCount > 0 && (
+                    <span className="nav-alert-emoji" title={`${waiterAlertCount} chamado(s) pendente(s)`}>
+                      🔔 {waiterAlertCount}
+                    </span>
+                  )}
+                </span>
               </button>
             );
           })}
@@ -651,14 +803,33 @@ function Workspace({ token, user, onLogout }) {
             {canManage && <span className="pill">Gestao liberada</span>}
             {canCheckout && <span className="pill">Caixa liberado</span>}
           </div>
-          <button className="secondary" onClick={load}>
-            <RefreshCw size={16} /> Atualizar
-          </button>
+          <div className="topbar-actions">
+            {user.role === "garcom" && (
+              <div className="waiter-alert-box legacy-hidden">
+                <button className="secondary waiter-alert-btn" onClick={() => setIsWaiterAlertsOpen((prev) => !prev)}>
+                  🔔 {waiterAlertCount}
+                </button>
+                
+              </div>
+            )}
+            <button className="secondary" onClick={load}>
+              <RefreshCw size={16} /> Atualizar
+            </button>
+          </div>
         </header>
 
         {notice && <div className="notice">{notice}</div>}
 
-        {active === "operacao" && <Operation state={state} token={token} user={user} runAction={runAction} />}
+        {active === "operacao" && (
+          <Operation
+            state={state}
+            token={token}
+            user={user}
+            runAction={runAction}
+            refresh={load}
+            notify={setNotice}
+          />
+        )}
         {active === "cozinha" && <KitchenTvScreen state={state} token={token} runAction={runAction} />}
         {active === "caixa" && <Cashier state={state} token={token} runAction={runAction} />}
         {active === "gestao" && <Management state={state} />}
@@ -668,38 +839,247 @@ function Workspace({ token, user, onLogout }) {
   );
 }
 
-function Operation({ state, token, runAction }) {
+function Operation({ state, token, runAction, refresh, notify }) {
   const [tableId, setTableId] = useState("mesa_2");
   const [itemId, setItemId] = useState("item_lasanha");
   const [quantity, setQuantity] = useState(1);
   const [itemNotes, setItemNotes] = useState("");
+  const [draftItems, setDraftItems] = useState([]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("todas");
+  const [checkoutTableId, setCheckoutTableId] = useState("mesa_1");
+  const [checkoutReady, setCheckoutReady] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [receivedAmount, setReceivedAmount] = useState("");
+  const [isComandaOpen, setIsComandaOpen] = useState(false);
+  const [stockConflictMessage, setStockConflictMessage] = useState("");
+  const [stockConflictCanProceed, setStockConflictCanProceed] = useState(false);
+  const [isForcingOrder, setIsForcingOrder] = useState(false);
+  const [stockConflictIgnored, setStockConflictIgnored] = useState(false);
+  const stockConflictOverrideRef = useRef(false);
   const categories = ["todas", ...new Set(state.menu.map((item) => item.category))];
+  const currentTableOpenOrders = state.orders.filter(
+    (order) => order.table_id === tableId && !["paid", "cancelled"].includes(order.status),
+  );
+  const selectedTableOpenOrders = state.orders.filter((order) => order.table_id === checkoutTableId && !["paid", "cancelled"].includes(order.status));
+  const hasOpenOrderForSelectedTable = state.orders.some(
+    (order) => order.table_id === tableId && !["paid", "cancelled"].includes(order.status),
+  );
+  const openOrderTableIds = useMemo(
+    () => new Set(state.orders.filter((order) => !["paid", "cancelled"].includes(order.status)).map((order) => order.table_id)),
+    [state.orders],
+  );
+  const pendingWaiterCallTableIds = useMemo(
+    () => new Set((state.waiterCalls || []).map((call) => call?.payload?.table_id).filter(Boolean)),
+    [state.waiterCalls],
+  );
+  function resolveTableStatus(table) {
+    return openOrderTableIds.has(table.id) ? "occupied" : "available";
+  }
+  const selectedTableItems = selectedTableOpenOrders.flatMap((order) => order.items || []);
+  const selectedTableSubtotal = selectedTableOpenOrders.reduce(
+    (sum, order) => sum + (order.subtotal ?? order.total ?? 0),
+    0,
+  );
+  const selectedTableDiscount = selectedTableOpenOrders.reduce(
+    (sum, order) => sum + (order.discount ?? 0),
+    0,
+  );
+  const selectedTableTotal = selectedTableOpenOrders.reduce((sum, order) => sum + order.total, 0);
   const filteredMenu = state.menu.filter((item) => {
     const matchesText = item.name.toLowerCase().includes(query.toLowerCase());
     const matchesCategory = category === "todas" || item.category === category;
     return matchesText && matchesCategory;
   });
 
-  function createOrder() {
-    return runAction(
+  async function removeExistingItem(orderId, lineIdOrIdx) {
+    const success = await runAction(
+      () => api(`/orders/${orderId}/items/${lineIdOrIdx}`, { method: "DELETE" }, token),
+      "Item removido da comanda.",
+    );
+    if (success) refresh();
+  }
+
+  async function updateExistingItem(orderId, lineIdOrIdx, { notes, quantity }) {
+    const payload = {};
+    if (notes !== undefined) payload.notes = notes;
+    if (quantity !== undefined) payload.quantity = quantity;
+    const success = await runAction(
       () =>
         api(
-          "/orders",
+          `/orders/${orderId}/items/${lineIdOrIdx}`,
           {
-            method: "POST",
-            body: JSON.stringify({
-              table_id: tableId,
-              items: [{ menu_item_id: itemId, quantity: Number(quantity), notes: itemNotes || null }],
-            }),
+            method: "PATCH",
+            body: JSON.stringify(payload),
           },
           token,
         ),
-      "Comanda fechada e enviada para a cozinha.",
+      "Comanda atualizada.",
     );
+    if (success) refresh();
+  }
+
+  useEffect(() => {
+    if (!state.tables.length) return;
+    if (!state.tables.some((table) => table.id === tableId)) {
+      setTableId(state.tables[0].id);
+    }
+  }, [state.tables, tableId]);
+
+  useEffect(() => {
+    setIsComandaOpen(false);
+    setDraftItems([]);
+    setStockConflictMessage("");
+    setStockConflictCanProceed(false);
+    setStockConflictIgnored(false);
+    stockConflictOverrideRef.current = false;
+  }, [tableId]);
+
+  useEffect(() => {
+    if (!state.tables.length) return;
+    if (!state.tables.some((table) => table.id === checkoutTableId)) {
+      setCheckoutTableId(state.tables[0].id);
+      setCheckoutReady(false);
+    }
+  }, [state.tables, checkoutTableId]);
+
+  function getMaxAllowedQuantity(menuItemId) {
+    const menuItem = state.menu.find((item) => item.id === menuItemId);
+    if (!menuItem || !menuItem.recipe?.length) return null;
+
+    const limits = menuItem.recipe
+      .map((recipeItem) => {
+        const ingredient = state.inventory.find((ing) => ing.id === recipeItem.ingredient_id);
+        if (!ingredient || recipeItem.quantity <= 0) return null;
+        return Math.floor(ingredient.stock / recipeItem.quantity);
+      })
+      .filter((value) => value !== null);
+
+    if (!limits.length) return null;
+    return Math.max(Math.min(...limits), 0);
+  }
+
+  useEffect(() => {
+    if (!filteredMenu.length) {
+      setItemId("");
+      return;
+    }
+    if (!filteredMenu.some((item) => item.id === itemId)) {
+      setItemId(filteredMenu[0].id);
+    }
+  }, [filteredMenu, itemId]);
+
+  function addDraftItem() {
+    if (!itemId || Number(quantity) <= 0) return;
+    const maxAllowed = getMaxAllowedQuantity(itemId);
+    if (maxAllowed !== null && Number(quantity) > maxAllowed) {
+      setStockConflictMessage(
+        `Quantidade acima do estoque para este item. Maximo permitido agora: ${maxAllowed}.`,
+      );
+      setStockConflictCanProceed(true);
+      setStockConflictIgnored(false);
+      return;
+    }
+    const selected = state.menu.find((item) => item.id === itemId);
+    if (!selected) return;
+    setDraftItems((prev) => [
+      ...prev,
+      {
+        menu_item_id: itemId,
+        name: selected.name,
+        quantity: Number(quantity),
+        notes: itemNotes || null,
+      },
+    ]);
+    setStockConflictMessage("");
+    setStockConflictCanProceed(false);
+    setStockConflictIgnored(false);
+    setQuantity(1);
+    setItemNotes("");
+  }
+
+  function removeDraftItem(index) {
+    setDraftItems((prev) => prev.filter((_, idx) => idx !== index));
+    setStockConflictIgnored(false);
+  }
+
+  async function createOrder(ignoreStockConflict = false) {
+    const shouldIgnoreStockConflict = ignoreStockConflict === true || stockConflictIgnored || stockConflictOverrideRef.current;
+    if (!draftItems.length) {
+      return runAction(() => Promise.reject(new Error("Adicione pelo menos um item na comanda.")), "");
+    }
+    try {
+      if (shouldIgnoreStockConflict) {
+        setIsForcingOrder(true);
+      }
+      await api(
+        "/orders",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            table_id: tableId,
+            ignore_stock_conflict: shouldIgnoreStockConflict,
+            items: draftItems.map((item) => ({
+              menu_item_id: item.menu_item_id,
+              quantity: Number(item.quantity),
+              notes: item.notes || null,
+            })),
+          }),
+        },
+        token,
+      );
+      setStockConflictMessage("");
+      setStockConflictCanProceed(false);
+      setStockConflictIgnored(false);
+      stockConflictOverrideRef.current = false;
+      setDraftItems([]);
+      setQuantity(1);
+      setItemNotes("");
+      setIsComandaOpen(false);
+      notify("Comanda fechada e enviada para a cozinha.");
+      return refresh();
+    } catch (error) {
+      if (error?.status === 409 && String(error?.detail || "").toLowerCase().includes("estoque insuficiente")) {
+        setStockConflictMessage(error.detail);
+        setStockConflictCanProceed(true);
+        if (!shouldIgnoreStockConflict) {
+          setStockConflictIgnored(false);
+          stockConflictOverrideRef.current = false;
+        }
+        return false;
+      }
+      notify(error.message || "Falha ao fechar comanda.");
+      return false;
+    } finally {
+      setIsForcingOrder(false);
+    }
+  }
+
+  async function cancelComanda() {
+    if (hasOpenOrderForSelectedTable) {
+      const success = await runAction(
+        () => api(`/orders/tables/${tableId}/cancel`, { method: "POST" }, token),
+        "Comanda cancelada e mesa liberada.",
+      );
+      if (success) {
+        setDraftItems([]);
+        setStockConflictMessage("");
+        setStockConflictCanProceed(false);
+        setStockConflictIgnored(false);
+        stockConflictOverrideRef.current = false;
+        setIsComandaOpen(false);
+        refresh();
+      }
+      return;
+    }
+
+    setDraftItems([]);
+    setStockConflictMessage("");
+    setStockConflictCanProceed(false);
+    setStockConflictIgnored(false);
+    stockConflictOverrideRef.current = false;
+    setIsComandaOpen(false);
+    notify("Comanda em edicao cancelada.");
   }
 
   function setStatus(orderId, status) {
@@ -709,24 +1089,17 @@ function Operation({ state, token, runAction }) {
     );
   }
 
-  function acknowledgeWaiterCall(eventId) {
-    return runAction(
-      () => api(`/public/waiter-calls/${eventId}/ack`, { method: "POST" }, token),
-      "Chamado da mesa marcado como atendido.",
-    );
-  }
-
-  function closePaymentAtWaiter() {
-    const tableOrders = state.orders.filter((order) => order.table_id === tableId && !["paid", "cancelled"].includes(order.status));
+  async function closePaymentAtWaiter() {
+    const tableOrders = state.orders.filter((order) => order.table_id === checkoutTableId && !["paid", "cancelled"].includes(order.status));
     const total = tableOrders.reduce((sum, order) => sum + order.total, 0);
     if (!total) {
       return runAction(() => Promise.reject(new Error("Nao ha comanda aberta nesta mesa.")), "");
     }
     const paidAmount = paymentMethod === "cash" ? Number(receivedAmount || 0) : total;
-    return runAction(
+    const success = await runAction(
       () =>
         api(
-          `/orders/tables/${tableId}/checkout`,
+          `/orders/tables/${checkoutTableId}/checkout`,
           {
             method: "POST",
             body: JSON.stringify({
@@ -739,115 +1112,294 @@ function Operation({ state, token, runAction }) {
         ),
       "Pagamento recebido pelo garcom e informado no caixa.",
     );
+    if (success) {
+      setReceivedAmount("");
+      setIsComandaOpen(false);
+      setCheckoutReady(false);
+    }
+    return success;
   }
 
   return (
-    <div className="grid two">
+    <div className="grid two operation-screen">
       <section className="panel">
         <h3>Nova comanda</h3>
-        <div className="filter-bar">
-          <input placeholder="Buscar produto no cardapio" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
-            {categories.map((item) => (
-              <option key={item} value={item}>
-                {item === "todas" ? "Todas as categorias" : item}
+        <label>
+          Mesa
+          <select value={tableId} onChange={(event) => setTableId(event.target.value)}>
+            {state.tables.map((table) => (
+              <option key={table.id} value={table.id}>
+                {table.number}
               </option>
             ))}
           </select>
-        </div>
-        <div className="form-row">
-          <label>
-            Mesa
-            <select value={tableId} onChange={(event) => setTableId(event.target.value)}>
-              {state.tables.map((table) => (
-                <option key={table.id} value={table.id}>
-                  Mesa {table.number} · {table.status}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Produto
-            <select value={itemId} onChange={(event) => setItemId(event.target.value)}>
-              {filteredMenu.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {money(item.price)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Qtd
-            <input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
-          </label>
-          <button className="primary compact" onClick={createOrder}>
-            <Plus size={16} /> Fechar comanda
-          </button>
-        </div>
-        <label>
-          Observacoes do pedido
-          <textarea
-            placeholder="Ex.: retirar ingredientes, carne ao ponto, sem pimenta..."
-            value={itemNotes}
-            onChange={(event) => setItemNotes(event.target.value)}
-          />
         </label>
+        {!state.tables.length && (
+          <p className="empty">Nao foi possivel carregar mesas. Atualize a tela e refaca o login da equipe.</p>
+        )}
+
+        {!isComandaOpen && (
+          <button className="primary" onClick={() => setIsComandaOpen(true)}>
+            <Plus size={16} /> {hasOpenOrderForSelectedTable ? "Abrir comanda existente" : "Abrir comanda"}
+          </button>
+        )}
+
+        {isComandaOpen ? (
+          <>
+            {currentTableOpenOrders.length > 0 && (
+              <div className="existing-order-panel">
+                <h4>Itens ja lancados nesta mesa</h4>
+                <div className="list">
+                  {currentTableOpenOrders.map((order) => (
+                    <article key={order.id} className="list-card existing-order-card">
+                      <div className="existing-order-head">
+                        <strong>{order.id}</strong>
+                        <span>{order.created_channel === "customer_qr" ? "Cardapio digital" : "Comanda garcom"}</span>
+                      </div>
+                      <div className="existing-order-items">
+                        {(order.items || []).map((item, idx) => {
+                          const lineRef = item.line_id || `idx-${idx}`;
+                          return (
+                            <div className="existing-order-item" key={`${order.id}-${lineRef}`}>
+                              <div className="existing-order-item-top">
+                                <strong>{item.quantity}x {item.name}</strong>
+                                <span>{money(item.subtotal ?? (item.quantity * (item.unit_price ?? 0)))}</span>
+                              </div>
+                              <textarea
+                                defaultValue={item.notes || ""}
+                                placeholder="Observacoes do item"
+                                onBlur={(event) => {
+                                  const nextNotes = event.target.value;
+                                  if ((item.notes || "") !== nextNotes) {
+                                    updateExistingItem(order.id, lineRef, { notes: nextNotes });
+                                  }
+                                }}
+                              />
+                              <div className="existing-order-item-actions">
+                                <label>
+                                  Qtd
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    defaultValue={item.quantity}
+                                    onBlur={(event) => {
+                                      const nextQty = Number(event.target.value || item.quantity);
+                                      if (nextQty > 0 && nextQty !== item.quantity) {
+                                        updateExistingItem(order.id, lineRef, { quantity: nextQty });
+                                      }
+                                    }}
+                                  />
+                                </label>
+                                <button className="secondary" onClick={() => removeExistingItem(order.id, lineRef)}>
+                                  Remover item
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="filter-bar">
+              <input placeholder="Buscar produto no cardapio" value={query} onChange={(event) => setQuery(event.target.value)} />
+              <select value={category} onChange={(event) => setCategory(event.target.value)}>
+                {categories.map((item) => (
+                  <option key={item} value={item}>
+                    {item === "todas" ? "Todas as categorias" : item}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label>
+                Produto
+                <select value={itemId} onChange={(event) => setItemId(event.target.value)} disabled={!filteredMenu.length}>
+                  {filteredMenu.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} - {money(item.price)}
+                    </option>
+                  ))}
+                  {!filteredMenu.length && <option value="">Nenhum produto encontrado</option>}
+                </select>
+              </label>
+              <label>
+                Qtd
+                <input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+              </label>
+              <button className="secondary compact" onClick={addDraftItem}>
+                <Plus size={16} /> Adicionar item
+              </button>
+            </div>
+            <label>
+              Observacoes do pedido
+              <textarea
+                placeholder="Ex.: retirar ingredientes, carne ao ponto, sem pimenta..."
+                value={itemNotes}
+                onChange={(event) => setItemNotes(event.target.value)}
+              />
+            </label>
+            <div className="list">
+              {draftItems.map((item, idx) => (
+                <article className="list-card" key={`${item.menu_item_id}-${idx}`}>
+                  <div>
+                    <strong>{item.quantity}x {item.name}</strong>
+                    <p>{item.notes || "Sem observacoes"}</p>
+                  </div>
+                  <button className="secondary" onClick={() => removeDraftItem(idx)}>Remover</button>
+                </article>
+              ))}
+              {!draftItems.length && <p className="empty">Nenhum item adicionado na comanda.</p>}
+            </div>
+            <button className="primary compact" onClick={() => createOrder(false)}>
+              <Plus size={16} /> Fechar comanda
+            </button>
+            <button className="secondary compact" onClick={cancelComanda}>
+              Cancelar comanda
+            </button>
+            {stockConflictMessage && (
+              <div className="stock-conflict-box">
+                <p>{stockConflictMessage}</p>
+                <div className="stock-conflict-actions">
+                  <button
+                    className="primary compact"
+                    type="button"
+                    onClick={() => {
+                      setStockConflictMessage("");
+                      setStockConflictCanProceed(false);
+                      setStockConflictIgnored(true);
+                      stockConflictOverrideRef.current = true;
+                    }}
+                    disabled={isForcingOrder}
+                  >
+                    {isForcingOrder ? "Processando..." : "Ignorar aviso"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : null}
 
         <h3>Mesas</h3>
-        <div className="tile-grid">
+        <div className="tile-grid waiter-table-grid">
           {state.tables.map((table) => (
-            <div className="tile" key={table.id}>
-              <strong>Mesa {table.number}</strong>
-              <span>{table.status}</span>
+            <div className="tile table-tile-round" key={table.id}>
+              <div
+                className={`table-round ${
+                  resolveTableStatus(table) === "available" ? "available" : "busy"
+                } ${pendingWaiterCallTableIds.has(table.id) ? "is-calling" : ""}`}
+                aria-label={
+                  pendingWaiterCallTableIds.has(table.id)
+                    ? "Mesa chamando garcom"
+                    : resolveTableStatus(table) === "available"
+                      ? "Mesa disponivel"
+                      : "Mesa ocupada"
+                }
+              >
+                <span className="table-icon-drawing" aria-hidden="true">
+                  <span className="table-top" />
+                  <span className="table-leg leg-left" />
+                  <span className="table-leg leg-right" />
+                </span>
+                <strong>{table.number}</strong>
+              </div>
             </div>
           ))}
         </div>
       </section>
 
       <section className="panel">
-        <h3>Chamados do Garcom</h3>
-        <div className="list">
-          {state.waiterCalls.map((call) => (
-            <article key={call.id} className="list-card">
-              <div>
-                <strong>Mesa {call.payload.table_id.replace("mesa_", "")} chamou</strong>
-                <p>{call.payload.customer_name} · {call.payload.reason}</p>
-              </div>
-              <button className="secondary" onClick={() => acknowledgeWaiterCall(call.id)}>
-                Atender
-              </button>
-            </article>
-          ))}
-          {!state.waiterCalls.length && <p className="empty">Nenhum chamado pendente no momento.</p>}
-        </div>
-
-        <h3>Pagamento no Garcom</h3>
+        <h3>Fechar conta</h3>
         <div className="waiter-payment">
           <label>
             Mesa
-            <select value={tableId} onChange={(event) => setTableId(event.target.value)}>
+            <select
+              value={checkoutTableId}
+              onChange={(event) => {
+                setCheckoutTableId(event.target.value);
+                setCheckoutReady(false);
+              }}
+            >
               {state.tables.map((table) => (
                 <option key={table.id} value={table.id}>Mesa {table.number}</option>
               ))}
             </select>
           </label>
-          <label>
-            Forma de pagamento
-            <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-              <option value="pix">Pix</option>
-              <option value="credit_card">Cartao de credito</option>
-              <option value="debit_card">Cartao de debito</option>
-              <option value="cash">Dinheiro</option>
-              <option value="meal_voucher">Vale-refeicao</option>
-            </select>
-          </label>
-          {paymentMethod === "cash" && (
-            <label>
-              Valor recebido
-              <input type="number" min="0" step="0.01" value={receivedAmount} onChange={(event) => setReceivedAmount(event.target.value)} />
-            </label>
+          <button className="secondary" type="button" onClick={() => setCheckoutReady(true)}>
+            Selecionar mesa
+          </button>
+          {checkoutReady && (
+            <>
+              <label>
+                Forma de pagamento
+                <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
+                  <option value="pix">Pix</option>
+                  <option value="credit_card">Cartao de credito</option>
+                  <option value="debit_card">Cartao de debito</option>
+                  <option value="cash">Dinheiro</option>
+                  <option value="meal_voucher">Vale-refeicao</option>
+                </select>
+              </label>
+              {paymentMethod === "cash" && (
+                <label>
+                  Valor recebido
+                  <input type="number" min="0" step="0.01" value={receivedAmount} onChange={(event) => setReceivedAmount(event.target.value)} />
+                </label>
+              )}
+              <div className="waiter-payment-summary">
+                <strong>Consumo da mesa</strong>
+                <div className="list slim">
+                  {selectedTableOpenOrders.map((order) => {
+                    const origin = order.created_channel === "customer_qr" || order.created_by === "customer_qr"
+                      ? "Cardapio digital (cupom 5%)"
+                      : "Comanda garcom (sem desconto)";
+                    const orderSubtotal = order.subtotal ?? order.total ?? 0;
+                    const orderDiscount = order.discount ?? 0;
+                    const orderTotal = order.total ?? orderSubtotal - orderDiscount;
+
+                    return (
+                      <article key={order.id} className="list-card order-summary-card">
+                        <div>
+                          <div className="order-summary-head">
+                            <strong>{order.id}</strong>
+                            <span className="order-origin-badge">{origin}</span>
+                          </div>
+                          <p>
+                            {(order.items || [])
+                              .map((item) => `${item.quantity}x ${item.name}${item.notes ? ` (${item.notes})` : ""}`)
+                              .join(", ")}
+                          </p>
+                          <div className="order-financial-lines">
+                            <span>Subtotal: {money(orderSubtotal)}</span>
+                            {orderDiscount > 0 && <span>Desconto: -{money(orderDiscount)}</span>}
+                            <strong>Total: {money(orderTotal)}</strong>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                  {!selectedTableOpenOrders.length && <p className="empty">Nenhum consumo em aberto nesta mesa.</p>}
+                </div>
+                <div className="waiter-payment-total">
+                  <span>Subtotal da conta</span>
+                  <strong>{money(selectedTableSubtotal)}</strong>
+                </div>
+                {selectedTableDiscount > 0 && (
+                  <div className="waiter-payment-total waiter-payment-discount">
+                    <span>Desconto total</span>
+                    <strong>-{money(selectedTableDiscount)}</strong>
+                  </div>
+                )}
+                <div className="waiter-payment-total">
+                  <span>Total da conta</span>
+                  <strong>{money(selectedTableTotal)}</strong>
+                </div>
+              </div>
+              <button className="primary" onClick={closePaymentAtWaiter}>Finalizar pagamento</button>
+            </>
           )}
-          <button className="primary" onClick={closePaymentAtWaiter}>Finalizar pagamento</button>
         </div>
 
         <h3>
@@ -859,7 +1411,7 @@ function Operation({ state, token, runAction }) {
             .map((order) => (
               <article key={order.id} className="list-card">
                 <div>
-                  <strong>{order.id} · {order.table_id}</strong>
+                  <strong>{order.id} - {order.table_id}</strong>
                   <p>
                     {order.items
                       .map((item) => `${item.quantity}x ${item.name}${item.notes ? ` (${item.notes})` : ""}`)

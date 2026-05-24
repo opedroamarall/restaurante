@@ -9,7 +9,7 @@ router = APIRouter(prefix="/inventory", tags=["inventory"])
 
 
 @router.get("")
-def list_inventory(user=Depends(require_roles(Role.MANAGER, Role.ADMIN))):
+def list_inventory(user=Depends(require_roles(Role.WAITER, Role.MANAGER, Role.ADMIN))):
     return DATASTORE["inventory"][user["tenant_id"]]
 
 

@@ -14,7 +14,10 @@ export async function api(path, options = {}, token = null) {
   const data = text ? JSON.parse(text) : null;
 
   if (!response.ok) {
-    throw new Error(data?.detail || "Falha na requisicao.");
+    const error = new Error(data?.detail || "Falha na requisicao.");
+    error.status = response.status;
+    error.detail = data?.detail || "";
+    throw error;
   }
 
   return data;

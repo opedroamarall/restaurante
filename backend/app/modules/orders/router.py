@@ -5,10 +5,19 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.rbac import Role, require_roles
 from app.core.store import DATASTORE
-from app.modules.orders.schemas import CheckoutRequest, OrderCreate, OrderStatus
+from app.modules.orders.schemas import CheckoutRequest, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderStatus
 from app.modules.orders.service import add_event, build_order_lines, get_table, subtract_inventory_for_order
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+def _recalculate_order_amounts(order: dict):
+    subtotal = round(sum((item.get("subtotal") or 0) for item in order.get("items", [])), 2)
+    channel = order.get("created_channel") or ("customer_qr" if order.get("created_by") == "customer_qr" else "waiter_manual")
+    discount = round(subtotal * 0.05, 2) if channel == "customer_qr" else 0.0
+    order["subtotal"] = subtotal
+    order["discount"] = discount
+    order["total"] = round(subtotal - discount, 2)
 
 
 @router.get("")
@@ -34,7 +43,7 @@ def create_order(payload: OrderCreate, user=Depends(require_roles(Role.WAITER, R
 
     item_payloads = [item.model_dump() for item in payload.items]
     lines, total = build_order_lines(tenant_id, item_payloads)
-    alerts = subtract_inventory_for_order(tenant_id, item_payloads)
+    alerts = subtract_inventory_for_order(tenant_id, item_payloads, payload.ignore_stock_conflict)
 
     order = {
         "id": f"ord_{len(DATASTORE['orders'][tenant_id]) + 1}",
@@ -42,9 +51,12 @@ def create_order(payload: OrderCreate, user=Depends(require_roles(Role.WAITER, R
         "table_id": payload.table_id,
         "customer_id": payload.customer_id,
         "items": lines,
+        "subtotal": total,
+        "discount": 0.0,
         "total": total,
         "status": "pending",
         "created_by": user["id"],
+        "created_channel": "waiter_manual",
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "paid_at": None,
     }
@@ -57,6 +69,97 @@ def create_order(payload: OrderCreate, user=Depends(require_roles(Role.WAITER, R
         add_event(tenant_id, "whatsapp_stock_alert_queued", alert)
 
     return {"order": order, "alerts": alerts}
+
+
+@router.post("/{order_id}/items")
+def add_order_item(
+    order_id: str,
+    payload: OrderItemCreate,
+    user=Depends(require_roles(Role.WAITER, Role.MANAGER, Role.ADMIN)),
+):
+    tenant_id = user["tenant_id"]
+    order = next((item for item in DATASTORE["orders"][tenant_id] if item["id"] == order_id), None)
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido nao encontrado.")
+    if order["status"] in {"paid", "cancelled"}:
+        raise HTTPException(status_code=400, detail="Nao e possivel editar um pedido encerrado.")
+
+    item_payload = payload.model_dump()
+    lines, _ = build_order_lines(tenant_id, [item_payload])
+    alerts = subtract_inventory_for_order(tenant_id, [item_payload], True)
+    order["items"].extend(lines)
+    _recalculate_order_amounts(order)
+    for alert in alerts:
+        add_event(tenant_id, "whatsapp_stock_alert_queued", alert)
+    add_event(tenant_id, "order_item_added", {"order_id": order_id, "line_id": lines[0]["line_id"]})
+    return {"order": order, "added_line": lines[0], "alerts": alerts}
+
+
+@router.patch("/{order_id}/items/{line_id}")
+def update_order_item(
+    order_id: str,
+    line_id: str,
+    payload: OrderItemUpdate,
+    user=Depends(require_roles(Role.WAITER, Role.MANAGER, Role.ADMIN)),
+):
+    tenant_id = user["tenant_id"]
+    order = next((item for item in DATASTORE["orders"][tenant_id] if item["id"] == order_id), None)
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido nao encontrado.")
+    if order["status"] in {"paid", "cancelled"}:
+        raise HTTPException(status_code=400, detail="Nao e possivel editar um pedido encerrado.")
+
+    target_index = None
+    for idx, line in enumerate(order.get("items", [])):
+        current_line_id = line.get("line_id") or f"idx-{idx}"
+        if current_line_id == line_id:
+            target_index = idx
+            break
+    if target_index is None:
+        raise HTTPException(status_code=404, detail="Item da comanda nao encontrado.")
+
+    line = order["items"][target_index]
+    if payload.notes is not None:
+        line["notes"] = payload.notes
+    if payload.quantity is not None:
+        line["quantity"] = payload.quantity
+        line["subtotal"] = round((line.get("unit_price") or 0) * payload.quantity, 2)
+    _recalculate_order_amounts(order)
+    add_event(tenant_id, "order_item_updated", {"order_id": order_id, "line_id": line_id})
+    return {"order": order, "updated_line": line}
+
+
+@router.delete("/{order_id}/items/{line_id}")
+def remove_order_item(
+    order_id: str,
+    line_id: str,
+    user=Depends(require_roles(Role.WAITER, Role.MANAGER, Role.ADMIN)),
+):
+    tenant_id = user["tenant_id"]
+    order = next((item for item in DATASTORE["orders"][tenant_id] if item["id"] == order_id), None)
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido nao encontrado.")
+    if order["status"] in {"paid", "cancelled"}:
+        raise HTTPException(status_code=400, detail="Nao e possivel editar um pedido encerrado.")
+
+    next_items = []
+    removed = None
+    for idx, line in enumerate(order.get("items", [])):
+        current_line_id = line.get("line_id") or f"idx-{idx}"
+        if current_line_id == line_id:
+            removed = line
+            continue
+        next_items.append(line)
+    if removed is None:
+        raise HTTPException(status_code=404, detail="Item da comanda nao encontrado.")
+
+    if not next_items:
+        raise HTTPException(status_code=400, detail="A comanda nao pode ficar sem itens. Adicione novos itens antes de remover todos.")
+
+    order["items"] = next_items
+    _recalculate_order_amounts(order)
+    add_event(tenant_id, "order_item_removed", {"order_id": order_id, "line_id": line_id})
+    return {"order": order, "removed_line": removed}
 
 
 @router.post("/{order_id}/status")
@@ -139,6 +242,43 @@ def checkout_table(
         },
     )
     return {"status": "paid", "total": total, "payment": payment, "fiscal_event": fiscal_event}
+
+
+@router.post("/tables/{table_id}/cancel")
+def cancel_table_orders(
+    table_id: str,
+    user=Depends(require_roles(Role.WAITER, Role.CASHIER, Role.MANAGER, Role.ADMIN)),
+):
+    tenant_id = user["tenant_id"]
+    open_orders = [
+        order
+        for order in DATASTORE["orders"][tenant_id]
+        if order["table_id"] == table_id and order["status"] not in {"paid", "cancelled"}
+    ]
+    if not open_orders:
+        raise HTTPException(status_code=400, detail="Mesa sem comanda em aberto para cancelar.")
+
+    for order in open_orders:
+        order["status"] = "cancelled"
+        order["cancelled_at"] = datetime.now().isoformat(timespec="seconds")
+        order["cancelled_by_user_id"] = user["id"]
+
+    table = get_table(tenant_id, table_id)
+    if table:
+        table["status"] = "available"
+        table["customer_id"] = None
+
+    add_event(
+        tenant_id,
+        "table_order_cancelled",
+        {
+            "table_id": table_id,
+            "order_ids": [order["id"] for order in open_orders],
+            "cancelled_by_role": user["role"],
+            "cancelled_by_name": user["name"],
+        },
+    )
+    return {"status": "cancelled", "table_id": table_id, "cancelled_orders": [order["id"] for order in open_orders]}
 
 
 @router.get("/payments")

@@ -36,6 +36,34 @@ def public_table_orders(table_id: str):
     ]
 
 
+@router.get("/tables/{table_id}/waiter-call-status")
+def public_waiter_call_status(table_id: str):
+    table = get_table(TENANT_ID, table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="Mesa nao encontrada.")
+
+    table_events = [
+        event
+        for event in DATASTORE["events"][TENANT_ID]
+        if event["type"] == "waiter_call_requested" and event["payload"].get("table_id") == table_id
+    ]
+    last_event = table_events[-1] if table_events else None
+    last_ack_event = next(
+        (
+            event
+            for event in reversed(table_events)
+            if event["payload"].get("acknowledged")
+        ),
+        None,
+    )
+    return {
+        "has_pending_call": bool(last_event and not last_event["payload"].get("acknowledged")),
+        "last_call_event_id": last_event["id"] if last_event else None,
+        "last_acknowledged_event_id": last_ack_event["id"] if last_ack_event else None,
+        "last_acknowledged_at": last_ack_event["payload"].get("acknowledged_at") if last_ack_event else None,
+    }
+
+
 @router.post("/orders")
 def public_create_order(payload: PublicOrderCreate):
     table = get_table(TENANT_ID, payload.table_id)
@@ -52,7 +80,9 @@ def public_create_order(payload: PublicOrderCreate):
     item_payloads = [item.model_dump() for item in payload.items]
     lines, total = build_order_lines(TENANT_ID, item_payloads)
     discount = round(total * 0.05, 2) if customer["loyalty_opt_in"] else 0
-    alerts = subtract_inventory_for_order(TENANT_ID, item_payloads)
+    # Fluxo publico do cliente deve priorizar continuidade operacional.
+    # Em caso de conflito de estoque, registra alerta mas nao bloqueia o envio para cozinha.
+    alerts = subtract_inventory_for_order(TENANT_ID, item_payloads, True)
 
     order = {
         "id": f"ord_{len(DATASTORE['orders'][TENANT_ID]) + 1}",
@@ -65,6 +95,7 @@ def public_create_order(payload: PublicOrderCreate):
         "total": round(total - discount, 2),
         "status": "pending",
         "created_by": "customer_qr",
+        "created_channel": "customer_qr",
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "paid_at": None,
     }

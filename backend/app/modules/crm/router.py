@@ -29,7 +29,6 @@ def capture_lead(payload: CustomerLeadCreate):
     if payload.table_id:
         table = next((item for item in DATASTORE["tables"][tenant_id] if item["id"] == payload.table_id), None)
         if table:
-            table["status"] = "occupied"
             table["customer_id"] = customer["id"]
 
     DATASTORE["events"][tenant_id].insert(

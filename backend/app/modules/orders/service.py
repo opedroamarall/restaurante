@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -17,9 +18,10 @@ def get_ingredient(tenant_id: str, ingredient_id: str):
     return next((ingredient for ingredient in DATASTORE["inventory"][tenant_id] if ingredient["id"] == ingredient_id), None)
 
 
-def subtract_inventory_for_order(tenant_id: str, items: list[dict]):
+def subtract_inventory_for_order(tenant_id: str, items: list[dict], ignore_stock_conflict: bool = False):
     alerts = []
     required_by_ingredient = {}
+    shortages = []
 
     for order_item in items:
         menu_item = get_menu_item(tenant_id, order_item["menu_item_id"])
@@ -37,17 +39,39 @@ def subtract_inventory_for_order(tenant_id: str, items: list[dict]):
     for ingredient_id, required_quantity in required_by_ingredient.items():
         ingredient = get_ingredient(tenant_id, ingredient_id)
         if ingredient["stock"] < required_quantity:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Estoque insuficiente para {ingredient['name']}: "
-                    f"disponivel {ingredient['stock']} {ingredient['unit']}, "
-                    f"necessario {round(required_quantity, 3)} {ingredient['unit']}."
+            shortages.append(
+                (
+                    ingredient,
+                    required_quantity,
                 ),
             )
 
+    if shortages and not ignore_stock_conflict:
+        first_ingredient, first_required = shortages[0]
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Estoque insuficiente para {first_ingredient['name']}: "
+                f"disponivel {first_ingredient['stock']} {first_ingredient['unit']}, "
+                f"necessario {round(first_required, 3)} {first_ingredient['unit']}."
+            ),
+        )
+
     for ingredient_id, required_quantity in required_by_ingredient.items():
         ingredient = get_ingredient(tenant_id, ingredient_id)
+        if ingredient["stock"] < required_quantity and ignore_stock_conflict:
+            alerts.append(
+                {
+                    "type": "stock_conflict_ignored",
+                    "message": (
+                        f"Conflito de estoque ignorado para {ingredient['name']}: "
+                        f"disponivel {ingredient['stock']} {ingredient['unit']}, "
+                        f"necessario {round(required_quantity, 3)} {ingredient['unit']}."
+                    ),
+                    "ingredient_id": ingredient["id"],
+                }
+            )
+            continue
         ingredient["stock"] = round(ingredient["stock"] - required_quantity, 3)
         if ingredient["stock"] <= ingredient["critical_level"]:
             alerts.append(
@@ -71,6 +95,7 @@ def build_order_lines(tenant_id: str, items: list[dict]):
         total += subtotal
         lines.append(
             {
+                "line_id": f"line_{uuid4().hex[:10]}",
                 "menu_item_id": menu_item["id"],
                 "name": menu_item["name"],
                 "quantity": order_item["quantity"],

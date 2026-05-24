@@ -9,10 +9,16 @@ class OrderItemCreate(BaseModel):
     notes: str | None = None
 
 
+class OrderItemUpdate(BaseModel):
+    quantity: int | None = Field(default=None, gt=0)
+    notes: str | None = None
+
+
 class OrderCreate(BaseModel):
     table_id: str
     customer_id: str | None = None
     items: list[OrderItemCreate]
+    ignore_stock_conflict: bool = False
 
 
 class PaymentMethod(StrEnum):
