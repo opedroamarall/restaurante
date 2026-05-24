@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.core.store import DATASTORE, TENANT_ID
 from app.modules.orders.service import add_event, build_order_lines, get_table, subtract_inventory_for_order
-from app.modules.public.schemas import PublicOrderCreate
+from app.modules.public.schemas import PublicOrderCreate, WaiterCallCreate
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -73,7 +73,57 @@ def public_create_order(payload: PublicOrderCreate):
     table["customer_id"] = payload.customer_id
 
     add_event(TENANT_ID, "customer_qr_order_created", {"order_id": order["id"], "table_id": payload.table_id})
+    add_event(
+        TENANT_ID,
+        "kitchen_display_queue_updated",
+        {"order_id": order["id"], "table_id": payload.table_id, "status": order["status"]},
+    )
     for alert in alerts:
         add_event(TENANT_ID, "whatsapp_stock_alert_queued", alert)
 
     return {"order": order, "alerts": alerts}
+
+
+@router.post("/waiter-call")
+def public_waiter_call(payload: WaiterCallCreate):
+    table = get_table(TENANT_ID, payload.table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="Mesa nao encontrada.")
+
+    customer = next(
+        (item for item in DATASTORE["customers"][TENANT_ID] if item["id"] == payload.customer_id),
+        None,
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Cliente nao identificado.")
+
+    event = add_event(
+        TENANT_ID,
+        "waiter_call_requested",
+        {
+            "table_id": payload.table_id,
+            "customer_id": payload.customer_id,
+            "customer_name": customer["name"],
+            "reason": payload.reason,
+        },
+    )
+    return {"status": "queued", "event": event}
+
+
+@router.get("/waiter-calls")
+def list_waiter_calls():
+    return [
+        event
+        for event in DATASTORE["events"][TENANT_ID]
+        if event["type"] == "waiter_call_requested" and not event["payload"].get("acknowledged")
+    ]
+
+
+@router.post("/waiter-calls/{event_id}/ack")
+def acknowledge_waiter_call(event_id: int):
+    event = next((item for item in DATASTORE["events"][TENANT_ID] if item["id"] == event_id), None)
+    if not event or event["type"] != "waiter_call_requested":
+        raise HTTPException(status_code=404, detail="Chamado nao encontrado.")
+    event["payload"]["acknowledged"] = True
+    event["payload"]["acknowledged_at"] = datetime.now().isoformat(timespec="seconds")
+    return {"status": "acknowledged", "event": event}

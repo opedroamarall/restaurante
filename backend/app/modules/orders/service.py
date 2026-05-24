@@ -74,6 +74,7 @@ def build_order_lines(tenant_id: str, items: list[dict]):
                 "menu_item_id": menu_item["id"],
                 "name": menu_item["name"],
                 "quantity": order_item["quantity"],
+                "notes": order_item.get("notes"),
                 "unit_price": menu_item["price"],
                 "subtotal": round(subtotal, 2),
             }

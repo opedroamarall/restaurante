@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 class OrderItemCreate(BaseModel):
     menu_item_id: str
     quantity: int = Field(gt=0)
+    notes: str | None = None
 
 
 class OrderCreate(BaseModel):

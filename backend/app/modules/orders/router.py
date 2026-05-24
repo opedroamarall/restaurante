@@ -77,7 +77,7 @@ def update_order_status(
 def checkout_table(
     table_id: str,
     payload: CheckoutRequest,
-    user=Depends(require_roles(Role.CASHIER, Role.MANAGER, Role.ADMIN)),
+    user=Depends(require_roles(Role.WAITER, Role.CASHIER, Role.MANAGER, Role.ADMIN)),
 ):
     tenant_id = user["tenant_id"]
     open_orders = [
@@ -106,6 +106,9 @@ def checkout_table(
         "external_reference": payload.external_reference,
         "approved_at": paid_at,
         "processor": "manual_pdv_demo",
+        "received_by_user_id": user["id"],
+        "received_by_name": user["name"],
+        "received_by_role": user["role"],
     }
     DATASTORE["payments"][tenant_id].append(payment)
 
@@ -124,9 +127,20 @@ def checkout_table(
         "fiscal_invoice_requested",
         {"table_id": table_id, "total": total, "payment_method": payload.payment_method.value, "payment_id": payment["id"]},
     )
+    add_event(
+        tenant_id,
+        "payment_completed",
+        {
+            "table_id": table_id,
+            "payment_id": payment["id"],
+            "received_by_role": user["role"],
+            "received_by_name": user["name"],
+            "total": total,
+        },
+    )
     return {"status": "paid", "total": total, "payment": payment, "fiscal_event": fiscal_event}
 
 
 @router.get("/payments")
-def list_payments(user=Depends(require_roles(Role.CASHIER, Role.MANAGER, Role.ADMIN))):
+def list_payments(user=Depends(require_roles(Role.WAITER, Role.CASHIER, Role.MANAGER, Role.ADMIN))):
     return DATASTORE["payments"][user["tenant_id"]]

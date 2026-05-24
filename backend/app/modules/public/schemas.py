@@ -7,3 +7,9 @@ class PublicOrderCreate(BaseModel):
     table_id: str
     customer_id: str
     items: list[OrderItemCreate] = Field(min_length=1)
+
+
+class WaiterCallCreate(BaseModel):
+    table_id: str
+    customer_id: str
+    reason: str = "assistencia"
