@@ -4,12 +4,14 @@ import {
   BadgeDollarSign,
   Boxes,
   ChefHat,
+  ChevronsDown,
   ClipboardList,
   LogOut,
   Plus,
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
+  User,
   Users,
   Utensils,
 } from "lucide-react";
@@ -38,8 +40,56 @@ const demoLogins = [
   ["caixa@vivamassa.com", "caixa123", "Caixa"],
 ];
 
+const FALLBACK_MENU_IMAGE =
+  "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=900&q=80";
+
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value || 0);
+}
+
+function formatCurrencyBRLNumber(value) {
+  return new Intl.NumberFormat("pt-BR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(value || 0));
+}
+
+function formatCurrencyBRLInput(rawValue = "") {
+  const digits = String(rawValue).replace(/\D/g, "");
+  if (!digits) return "";
+  const numeric = Number(digits) / 100;
+  return formatCurrencyBRLNumber(numeric);
+}
+
+function parseCurrencyBRLInput(maskedValue = "") {
+  const normalized = String(maskedValue)
+    .replace(/\./g, "")
+    .replace(",", ".")
+    .replace(/[^\d.]/g, "");
+  return Number(normalized || 0);
+}
+
+function buildInitials(text = "") {
+  return String(text)
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word[0]?.toLowerCase() || "")
+    .join("");
+}
+
+function normalizeText(text = "") {
+  return String(text)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function matchesWordPrefix(name = "", query = "") {
+  const q = normalizeText(query);
+  if (!q) return true;
+  return normalizeText(name).startsWith(q);
 }
 
 function App() {
@@ -73,7 +123,8 @@ function App() {
 
 function QrLanding() {
   const [tableId, setTableId] = useState("mesa_2");
-  const customerUrl = `http://127.0.0.1:5173/cliente?mesa=${tableId}`;
+  const appHost = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+  const customerUrl = `http://${appHost}:5173/cliente?mesa=${tableId}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=${encodeURIComponent(customerUrl)}`;
 
   return (
@@ -255,7 +306,9 @@ function CustomerMenu() {
       setLastCustomerAction("Pedido enviado para a cozinha. A equipe ja esta preparando.");
       await loadCustomerData();
     } catch (error) {
-      setNotice(error.message || "Nao foi possivel enviar o pedido.");
+      const message = error.message || "Nao foi possivel enviar o pedido.";
+      setNotice(message);
+      setLastCustomerAction(message);
     } finally {
       setIsSendingOrder(false);
     }
@@ -286,7 +339,7 @@ function CustomerMenu() {
 
   const categories = ["Todas", ...new Set(menu.map((item) => item.category))];
   const filteredMenu = menu.filter((item) => {
-    const byName = item.name.toLowerCase().includes(query.toLowerCase());
+    const byName = matchesWordPrefix(item.name, query);
     const byCategory = category === "Todas" || item.category === category;
     return byName && byCategory;
   });
@@ -374,8 +427,13 @@ function CustomerMenu() {
                     {group.items.map((item) => (
                       <article className="menu-item" key={item.id}>
                         <img
-                          src={item.image_url || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=900&q=80"}
+                          src={item.image_url || FALLBACK_MENU_IMAGE}
                           alt={item.name}
+                          onError={(event) => {
+                            if (event.currentTarget.src !== FALLBACK_MENU_IMAGE) {
+                              event.currentTarget.src = FALLBACK_MENU_IMAGE;
+                            }
+                          }}
                         />
                           <div className="menu-item-content">
                             <strong>{item.name}</strong>
@@ -841,9 +899,11 @@ function Workspace({ token, user, onLogout }) {
 
 function Operation({ state, token, runAction, refresh, notify }) {
   const [tableId, setTableId] = useState("mesa_2");
-  const [itemId, setItemId] = useState("item_lasanha");
+  const [itemId, setItemId] = useState("");
   const [quantity, setQuantity] = useState(1);
-  const [itemNotes, setItemNotes] = useState("");
+  const [comandaNotes, setComandaNotes] = useState("");
+  const [customItemName, setCustomItemName] = useState("");
+  const [customItemPrice, setCustomItemPrice] = useState("");
   const [draftItems, setDraftItems] = useState([]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("todas");
@@ -851,11 +911,29 @@ function Operation({ state, token, runAction, refresh, notify }) {
   const [checkoutReady, setCheckoutReady] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [receivedAmount, setReceivedAmount] = useState("");
+  const [checkoutDiscountEnabled, setCheckoutDiscountEnabled] = useState(false);
+  const [checkoutDiscountPercent, setCheckoutDiscountPercent] = useState(0);
+  const [checkoutServiceEnabled, setCheckoutServiceEnabled] = useState(false);
+  const [checkoutServicePercent, setCheckoutServicePercent] = useState(10);
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitPayers, setSplitPayers] = useState([]);
+  const [selectedSplitPayerId, setSelectedSplitPayerId] = useState(null);
+  const [splitCustomAmount, setSplitCustomAmount] = useState("");
+  const [splitInlineStatus, setSplitInlineStatus] = useState("");
+  const [paymentReviewMode, setPaymentReviewMode] = useState(false);
+  const [creditInstallments, setCreditInstallments] = useState(1);
+  const [pixReferenceCode, setPixReferenceCode] = useState("");
+  const [tableActionTarget, setTableActionTarget] = useState(null);
   const [isComandaOpen, setIsComandaOpen] = useState(false);
+  const [isComandaCollapsed, setIsComandaCollapsed] = useState(false);
+  const [isPaymentCollapsed, setIsPaymentCollapsed] = useState(false);
+  const [draftByTable, setDraftByTable] = useState({});
+  const [minimizedTables, setMinimizedTables] = useState({});
   const [stockConflictMessage, setStockConflictMessage] = useState("");
   const [stockConflictCanProceed, setStockConflictCanProceed] = useState(false);
   const [isForcingOrder, setIsForcingOrder] = useState(false);
   const [stockConflictIgnored, setStockConflictIgnored] = useState(false);
+  const [cancelConfirmArmed, setCancelConfirmArmed] = useState(false);
   const stockConflictOverrideRef = useRef(false);
   const categories = ["todas", ...new Set(state.menu.map((item) => item.category))];
   const currentTableOpenOrders = state.orders.filter(
@@ -876,6 +954,11 @@ function Operation({ state, token, runAction, refresh, notify }) {
   function resolveTableStatus(table) {
     return openOrderTableIds.has(table.id) ? "occupied" : "available";
   }
+  function getTableVisualClass(table) {
+    if (pendingWaiterCallTableIds.has(table.id)) return "is-calling";
+    if (minimizedTables[table.id]) return "is-minimized";
+    return resolveTableStatus(table) === "available" ? "available" : "busy";
+  }
   const selectedTableItems = selectedTableOpenOrders.flatMap((order) => order.items || []);
   const selectedTableSubtotal = selectedTableOpenOrders.reduce(
     (sum, order) => sum + (order.subtotal ?? order.total ?? 0),
@@ -886,11 +969,45 @@ function Operation({ state, token, runAction, refresh, notify }) {
     0,
   );
   const selectedTableTotal = selectedTableOpenOrders.reduce((sum, order) => sum + order.total, 0);
+  const checkoutDiscountValue = checkoutDiscountEnabled ? (selectedTableTotal * (Number(checkoutDiscountPercent) || 0)) / 100 : 0;
+  const checkoutServiceValue = checkoutServiceEnabled ? (selectedTableTotal * (Number(checkoutServicePercent) || 0)) / 100 : 0;
+  const checkoutFinalTotal = Math.max(0, selectedTableTotal - checkoutDiscountValue + checkoutServiceValue);
+  const splitPeopleCount = Math.max(splitPayers.length, 1);
+  const splitPerPerson = splitEnabled ? checkoutFinalTotal / splitPeopleCount : 0;
+  const splitPaidTotal = splitPayers.reduce((sum, payer) => sum + (payer.status === "paid" ? Number(payer.paidAmount || 0) : 0), 0);
+  const splitRemainingTotal = Math.max(checkoutFinalTotal - splitPaidTotal, 0);
+  const splitAllPaid = splitEnabled && splitPayers.length > 0 && splitRemainingTotal <= 0.009;
+  const hasSubtotalDiff = Math.abs(Number(selectedTableSubtotal || 0) - Number(selectedTableTotal || 0)) > 0.009;
+  const draftTotal = draftItems.reduce((sum, item) => {
+    const unitPrice = item.custom_unit_price
+      ? Number(item.custom_unit_price)
+      : Number(state.menu.find((menuItem) => menuItem.id === item.menu_item_id)?.price || 0);
+    return sum + unitPrice * Number(item.quantity || 0);
+  }, 0);
+  const existingSubtotal = currentTableOpenOrders.reduce((sum, order) => sum + (order.subtotal ?? order.total ?? 0), 0);
+  const effectiveSubtotal = existingSubtotal + draftTotal;
   const filteredMenu = state.menu.filter((item) => {
-    const matchesText = item.name.toLowerCase().includes(query.toLowerCase());
+    const matchesText = matchesWordPrefix(item.name, query);
     const matchesCategory = category === "todas" || item.category === category;
     return matchesText && matchesCategory;
   });
+  const normalizedQuery = normalizeText(query);
+  const isSearchingOutro = normalizedQuery.startsWith("outro");
+  const shouldShowQuickProductList = query.trim().length > 0 || category !== "todas";
+  const favoriteMenuItems = state.menu.filter((item) => item.active !== false).slice(0, 12);
+
+  useEffect(() => {
+    if (!splitEnabled) return;
+    if (!selectedSplitPayerId || !splitPayers.some((payer) => payer.id === selectedSplitPayerId)) {
+      const nextPending = splitPayers.find((payer) => payer.status === "pending");
+      setSelectedSplitPayerId(nextPending?.id || splitPayers[0]?.id || null);
+    }
+  }, [splitEnabled, splitPayers, selectedSplitPayerId]);
+
+  useEffect(() => {
+    if (paymentMethod !== "pix" || !checkoutReady) return;
+    setPixReferenceCode(`PIX-${checkoutTableId.replace("mesa_", "")}-${Date.now().toString().slice(-6)}`);
+  }, [paymentMethod, checkoutTableId, checkoutReady]);
 
   async function removeExistingItem(orderId, lineIdOrIdx) {
     const success = await runAction(
@@ -927,13 +1044,25 @@ function Operation({ state, token, runAction, refresh, notify }) {
   }, [state.tables, tableId]);
 
   useEffect(() => {
-    setIsComandaOpen(false);
-    setDraftItems([]);
-    setStockConflictMessage("");
-    setStockConflictCanProceed(false);
-    setStockConflictIgnored(false);
-    stockConflictOverrideRef.current = false;
-  }, [tableId]);
+    const saved = draftByTable[tableId];
+    if (!saved) {
+      setDraftItems([]);
+      setComandaNotes("");
+      setQuantity(1);
+      setQuery("");
+      setCategory("todas");
+      setStockConflictMessage("");
+      setStockConflictCanProceed(false);
+      setStockConflictIgnored(false);
+      stockConflictOverrideRef.current = false;
+      return;
+    }
+    setDraftItems(saved.draftItems || []);
+    setComandaNotes(saved.comandaNotes || "");
+    setQuantity(saved.quantity || 1);
+    setQuery(saved.query || "");
+    setCategory(saved.category || "todas");
+  }, [tableId, draftByTable]);
 
   useEffect(() => {
     if (!state.tables.length) return;
@@ -964,38 +1093,99 @@ function Operation({ state, token, runAction, refresh, notify }) {
       setItemId("");
       return;
     }
-    if (!filteredMenu.some((item) => item.id === itemId)) {
-      setItemId(filteredMenu[0].id);
+    if (itemId && !filteredMenu.some((item) => item.id === itemId)) {
+      setItemId("");
     }
   }, [filteredMenu, itemId]);
 
-  function addDraftItem() {
-    if (!itemId || Number(quantity) <= 0) return;
-    const maxAllowed = getMaxAllowedQuantity(itemId);
-    if (maxAllowed !== null && Number(quantity) > maxAllowed) {
-      setStockConflictMessage(
-        `Quantidade acima do estoque para este item. Maximo permitido agora: ${maxAllowed}.`,
-      );
-      setStockConflictCanProceed(true);
-      setStockConflictIgnored(false);
-      return;
+  function snapshotCurrentDraft() {
+    return {
+      draftItems: draftItems || [],
+      comandaNotes: comandaNotes || "",
+      quantity: Number(quantity) || 1,
+      query: query || "",
+      category: category || "todas",
+    };
+  }
+
+  function openComandaForTable(nextTableId) {
+    if (isComandaOpen && tableId) {
+      setDraftByTable((prev) => ({ ...prev, [tableId]: snapshotCurrentDraft() }));
     }
-    const selected = state.menu.find((item) => item.id === itemId);
+    setTableId(nextTableId);
+    setMinimizedTables((prev) => ({ ...prev, [nextTableId]: false }));
+    setCancelConfirmArmed(false);
+    setIsComandaCollapsed(false);
+    setIsComandaOpen(true);
+  }
+
+  function minimizeComanda() {
+    if (tableId) {
+      setDraftByTable((prev) => ({ ...prev, [tableId]: snapshotCurrentDraft() }));
+      const hasPendingDraft =
+        draftItems.length > 0 ||
+        String(comandaNotes || "").trim().length > 0;
+      setMinimizedTables((prev) => ({ ...prev, [tableId]: hasPendingDraft }));
+    }
+    setCancelConfirmArmed(false);
+    setIsComandaCollapsed(false);
+    setIsComandaOpen(false);
+  }
+
+  function addDraftItem(targetItemId = itemId) {
+    if (!targetItemId || Number(quantity) <= 0) return;
+    const maxAllowed = getMaxAllowedQuantity(targetItemId);
+    let hasLowStockWarning = false;
+    if (maxAllowed !== null && Number(quantity) > maxAllowed) {
+      hasLowStockWarning = true;
+      setStockConflictMessage(
+        `Estoque baixo para este item. Disponivel agora: ${maxAllowed}. A comanda pode continuar normalmente.`,
+      );
+      // Nao bloquear fechamento: apenas aviso operacional.
+      setStockConflictCanProceed(false);
+      setStockConflictIgnored(true);
+      stockConflictOverrideRef.current = true;
+    }
+    const selected = state.menu.find((item) => item.id === targetItemId);
     if (!selected) return;
     setDraftItems((prev) => [
       ...prev,
       {
-        menu_item_id: itemId,
+        menu_item_id: targetItemId,
         name: selected.name,
         quantity: Number(quantity),
-        notes: itemNotes || null,
       },
     ]);
-    setStockConflictMessage("");
-    setStockConflictCanProceed(false);
-    setStockConflictIgnored(false);
+    if (!hasLowStockWarning) {
+      setStockConflictMessage("");
+      setStockConflictCanProceed(false);
+      setStockConflictIgnored(false);
+      stockConflictOverrideRef.current = false;
+    }
     setQuantity(1);
-    setItemNotes("");
+    setItemId("");
+  }
+
+  function addCustomDraftItem() {
+    const name = customItemName.trim();
+    const price = Number(customItemPrice);
+    if (!name || !price || price <= 0 || Number(quantity) <= 0) {
+      notify("Informe nome, valor e quantidade validos para o item 'Outro'.");
+      return;
+    }
+    setDraftItems((prev) => [
+      ...prev,
+      {
+        menu_item_id: "item_outro",
+        name,
+        quantity: Number(quantity),
+        custom_name: name,
+        custom_unit_price: price,
+      },
+    ]);
+    setCustomItemName("");
+    setCustomItemPrice("");
+    setQuantity(1);
   }
 
   function removeDraftItem(index) {
@@ -1006,6 +1196,12 @@ function Operation({ state, token, runAction, refresh, notify }) {
   async function createOrder(ignoreStockConflict = false) {
     const shouldIgnoreStockConflict = ignoreStockConflict === true || stockConflictIgnored || stockConflictOverrideRef.current;
     if (!draftItems.length) {
+      if (hasOpenOrderForSelectedTable) {
+        setMinimizedTables((prev) => ({ ...prev, [tableId]: false }));
+        setIsComandaOpen(false);
+        notify("Comanda sem novas alteracoes. Painel fechado.");
+        return true;
+      }
       return runAction(() => Promise.reject(new Error("Adicione pelo menos um item na comanda.")), "");
     }
     try {
@@ -1022,7 +1218,9 @@ function Operation({ state, token, runAction, refresh, notify }) {
             items: draftItems.map((item) => ({
               menu_item_id: item.menu_item_id,
               quantity: Number(item.quantity),
-              notes: item.notes || null,
+              notes: comandaNotes || null,
+              custom_name: item.custom_name || null,
+              custom_unit_price: item.custom_unit_price || null,
             })),
           }),
         },
@@ -1034,7 +1232,11 @@ function Operation({ state, token, runAction, refresh, notify }) {
       stockConflictOverrideRef.current = false;
       setDraftItems([]);
       setQuantity(1);
-      setItemNotes("");
+      setComandaNotes("");
+      setQuery("");
+      setCategory("todas");
+      setDraftByTable((prev) => ({ ...prev, [tableId]: { draftItems: [], comandaNotes: "", quantity: 1, query: "", category: "todas" } }));
+      setMinimizedTables((prev) => ({ ...prev, [tableId]: false }));
       setIsComandaOpen(false);
       notify("Comanda fechada e enviada para a cozinha.");
       return refresh();
@@ -1056,6 +1258,12 @@ function Operation({ state, token, runAction, refresh, notify }) {
   }
 
   async function cancelComanda() {
+    if (!cancelConfirmArmed) {
+      setCancelConfirmArmed(true);
+      notify("Clique novamente em 'Cancelar comanda' para confirmar.");
+      return;
+    }
+
     if (hasOpenOrderForSelectedTable) {
       const success = await runAction(
         () => api(`/orders/tables/${tableId}/cancel`, { method: "POST" }, token),
@@ -1067,6 +1275,11 @@ function Operation({ state, token, runAction, refresh, notify }) {
         setStockConflictCanProceed(false);
         setStockConflictIgnored(false);
         stockConflictOverrideRef.current = false;
+        setQuery("");
+        setCategory("todas");
+        setDraftByTable((prev) => ({ ...prev, [tableId]: { draftItems: [], comandaNotes: "", quantity: 1, query: "", category: "todas" } }));
+        setMinimizedTables((prev) => ({ ...prev, [tableId]: false }));
+        setCancelConfirmArmed(false);
         setIsComandaOpen(false);
         refresh();
       }
@@ -1078,6 +1291,11 @@ function Operation({ state, token, runAction, refresh, notify }) {
     setStockConflictCanProceed(false);
     setStockConflictIgnored(false);
     stockConflictOverrideRef.current = false;
+    setQuery("");
+    setCategory("todas");
+    setDraftByTable((prev) => ({ ...prev, [tableId]: { draftItems: [], comandaNotes: "", quantity: 1, query: "", category: "todas" } }));
+    setMinimizedTables((prev) => ({ ...prev, [tableId]: false }));
+    setCancelConfirmArmed(false);
     setIsComandaOpen(false);
     notify("Comanda em edicao cancelada.");
   }
@@ -1093,62 +1311,286 @@ function Operation({ state, token, runAction, refresh, notify }) {
     const tableOrders = state.orders.filter((order) => order.table_id === checkoutTableId && !["paid", "cancelled"].includes(order.status));
     const total = tableOrders.reduce((sum, order) => sum + order.total, 0);
     if (!total) {
+      if (splitEnabled) {
+        setSplitInlineStatus("Nao ha comanda aberta nesta mesa.");
+        return false;
+      }
       return runAction(() => Promise.reject(new Error("Nao ha comanda aberta nesta mesa.")), "");
     }
-    const paidAmount = paymentMethod === "cash" ? Number(receivedAmount || 0) : total;
-    const success = await runAction(
-      () =>
-        api(
-          `/orders/tables/${checkoutTableId}/checkout`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              payment_method: paymentMethod,
-              paid_amount: paymentMethod === "cash" ? paidAmount : total,
-              external_reference: `waiter-${paymentMethod}-${Date.now()}`,
-            }),
-          },
-          token,
-        ),
-      "Pagamento recebido pelo garcom e informado no caixa.",
-    );
-    if (success) {
+    const finalTotal = Math.max(0, total - (checkoutDiscountEnabled ? (total * (Number(checkoutDiscountPercent) || 0)) / 100 : 0) + (checkoutServiceEnabled ? (total * (Number(checkoutServicePercent) || 0)) / 100 : 0));
+    const parsedSplitAmount = parseCurrencyBRLInput(splitCustomAmount);
+    if (splitEnabled && !selectedSplitPayerId) {
+      setSplitInlineStatus("Selecione uma pessoa para receber.");
+      return false;
+    }
+    const targetAmount = splitEnabled ? Math.max(0, parsedSplitAmount || splitPerPerson) : finalTotal;
+    if (targetAmount <= 0) {
+      if (splitEnabled) {
+        setSplitInlineStatus("Informe um valor maior que zero para receber.");
+        return false;
+      }
+      return runAction(() => Promise.reject(new Error("Informe um valor maior que zero para receber.")), "");
+    }
+    const paidAmount = paymentMethod === "cash" ? parseCurrencyBRLInput(receivedAmount) : targetAmount;
+    if (paymentMethod === "cash" && paidAmount <= 0) {
+      if (splitEnabled) {
+        setSplitInlineStatus("Informe um valor recebido valido.");
+        return false;
+      }
+      return runAction(() => Promise.reject(new Error("Informe um valor recebido valido.")), "");
+    }
+
+    try {
+      const result = await api(
+        `/orders/tables/${checkoutTableId}/checkout`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            payment_method: paymentMethod,
+            paid_amount: paymentMethod === "cash" ? paidAmount : targetAmount,
+            discount_percent: checkoutDiscountEnabled ? Number(checkoutDiscountPercent || 0) : 0,
+            service_fee_percent: checkoutServiceEnabled ? Number(checkoutServicePercent || 0) : 0,
+            allow_partial: splitEnabled || splitPayers.length > 1,
+            split_people: splitEnabled ? splitPeopleCount : null,
+            external_reference:
+              paymentMethod === "credit_card"
+                ? `waiter-credit-${creditInstallments}x-${Date.now()}`
+                : `waiter-${paymentMethod}-${Date.now()}`,
+          }),
+        },
+        token,
+      );
+
+      const paidPayerId = selectedSplitPayerId;
       setReceivedAmount("");
       setIsComandaOpen(false);
-      setCheckoutReady(false);
+      const isPartial = result?.status === "partial";
+      if (!splitEnabled) {
+        setCheckoutReady(false);
+      }
+      if (!splitEnabled) {
+        setCheckoutDiscountEnabled(false);
+        setCheckoutDiscountPercent(0);
+        setCheckoutServiceEnabled(false);
+        setCheckoutServicePercent(10);
+      }
+      if (!splitEnabled) {
+        setSplitEnabled(false);
+        setSplitCustomAmount("");
+        setSplitInlineStatus("");
+      }
+      if (splitEnabled && paidPayerId) {
+        const updatedPayers = splitPayers.map((payer) =>
+          payer.id === paidPayerId
+            ? { ...payer, status: "paid", paidAmount }
+            : payer,
+        );
+        setSplitPayers(updatedPayers);
+        const paidPayerLabel = updatedPayers.find((payer) => payer.id === paidPayerId)?.label || "Pessoa";
+        const paidSum = updatedPayers.reduce(
+          (sum, payer) => sum + (payer.status === "paid" ? Number(payer.paidAmount || 0) : 0),
+          0,
+        );
+        const nextRemaining = Math.max(checkoutFinalTotal - paidSum, 0);
+        const pending = updatedPayers.filter((payer) => payer.status === "pending");
+        const nextPendingCount = pending.length;
+        const nextSelectedId = pending[0]?.id || null;
+
+        setSplitInlineStatus(`${paidPayerLabel} pagou ${money(paidAmount)}. Restante: ${money(Number(result?.remaining ?? nextRemaining))}.`);
+        setSelectedSplitPayerId(nextSelectedId);
+        if (nextSelectedId) {
+          const nextSuggested = nextPendingCount > 0 ? nextRemaining / nextPendingCount : nextRemaining;
+          setSplitCustomAmount(formatCurrencyBRLNumber(nextSuggested > 0 ? nextSuggested : 0));
+        } else {
+          setSplitCustomAmount("");
+          const remainingFromApi = Number(result?.remaining ?? nextRemaining);
+          if (remainingFromApi <= 0.009) {
+            setSplitInlineStatus("Todas as pessoas ja pagaram. Toque em finalizar.");
+          }
+        }
+      }
+      await refresh();
+      if (!splitEnabled) {
+        notify("Pagamento recebido pelo garcom e informado no caixa.");
+      } else {
+        setSplitInlineStatus(
+          isPartial
+            ? `Pagamento registrado. Restante: ${money(Number(result?.remaining || 0))}.`
+            : "Todos os pagamentos foram registrados. Toque em Revisar.",
+        );
+      }
+      return true;
+    } catch (err) {
+      if (splitEnabled) {
+        setSplitInlineStatus(err?.message || "Nao foi possivel registrar o pagamento.");
+      } else {
+        notify(err?.message || "Nao foi possivel registrar o pagamento.");
+      }
+      return false;
     }
-    return success;
+  }
+
+  async function confirmSplitReview() {
+    setSplitInlineStatus("Comanda fechada e mesa liberada.");
+    setPaymentReviewMode(false);
+    setCheckoutReady(false);
+    setSplitEnabled(false);
+    setSplitPayers([]);
+    setSelectedSplitPayerId(null);
+    setSplitCustomAmount("");
+    setCheckoutDiscountEnabled(false);
+    setCheckoutDiscountPercent(0);
+    setCheckoutServiceEnabled(false);
+    setCheckoutServicePercent(10);
+    await refresh();
+    return true;
+  }
+
+  async function handlePaymentPrimaryAction() {
+    if (splitEnabled && splitAllPaid && !paymentReviewMode) {
+      setPaymentReviewMode(true);
+      setSplitInlineStatus("Revise os pagamentos e finalize a conta.");
+      return true;
+    }
+    if (splitEnabled && splitAllPaid && paymentReviewMode) {
+      return confirmSplitReview();
+    }
+    return closePaymentAtWaiter();
+  }
+
+  function addSplitPayer() {
+    setSplitPayers((prev) => {
+      const next = [...prev, { id: `p${Date.now()}`, label: `Pessoa ${prev.length + 1}`, status: "pending" }];
+      setSplitInlineStatus(`Divisao atualizada: ${next.length} pessoas.`);
+      return next;
+    });
+  }
+
+  function toggleSplitMode(enabled) {
+    setSplitEnabled(enabled);
+    setPaymentReviewMode(false);
+    if (!enabled) {
+      setSplitPayers([]);
+      setSelectedSplitPayerId(null);
+      setSplitCustomAmount("");
+      setSplitInlineStatus("");
+      return;
+    }
+    const initial = [
+      { id: "p1", label: "Pessoa 1", status: "pending" },
+      { id: "p2", label: "Pessoa 2", status: "pending" },
+    ];
+    setSplitPayers(initial);
+    setSelectedSplitPayerId("p1");
+    const suggested = checkoutFinalTotal > 0 ? checkoutFinalTotal / initial.length : 0;
+    setSplitCustomAmount(suggested > 0 ? formatCurrencyBRLNumber(suggested) : "");
+    setSplitInlineStatus(`Divisao iniciada em ${initial.length} pessoas.`);
+  }
+
+  function selectSplitPayer(payerId) {
+    const payer = splitPayers.find((item) => item.id === payerId);
+    setSelectedSplitPayerId(payerId);
+    if (payer?.status === "paid") {
+      setSplitInlineStatus(`${payer.label} ja pagou ${money(Number(payer.paidAmount || 0))}.`);
+    }
+    const fallback = splitPerPerson > 0 ? formatCurrencyBRLNumber(splitPerPerson) : "";
+    setSplitCustomAmount(payer?.paidAmount ? formatCurrencyBRLNumber(payer.paidAmount) : fallback);
+  }
+
+  function onTablePress(table) {
+    const hasOpenOrder = openOrderTableIds.has(table.id);
+    if (hasOpenOrder) {
+      setTableActionTarget(table.id);
+      return;
+    }
+    openComandaForTable(table.id);
   }
 
   return (
     <div className="grid two operation-screen">
       <section className="panel">
-        <h3>Nova comanda</h3>
-        <label>
-          Mesa
-          <select value={tableId} onChange={(event) => setTableId(event.target.value)}>
-            {state.tables.map((table) => (
-              <option key={table.id} value={table.id}>
-                {table.number}
-              </option>
-            ))}
-          </select>
-        </label>
         {!state.tables.length && (
           <p className="empty">Nao foi possivel carregar mesas. Atualize a tela e refaca o login da equipe.</p>
         )}
+        <h3>Mesas</h3>
+        <div className="tile-grid waiter-table-grid">
+          {state.tables.map((table) => (
+            <div className="tile table-tile-round" key={table.id}>
+              <button
+                type="button"
+                onClick={() => onTablePress(table)}
+                className={`table-round ${getTableVisualClass(table)} ${tableId === table.id ? "is-selected" : ""}`}
+                aria-label={
+                  pendingWaiterCallTableIds.has(table.id)
+                    ? "Mesa chamando garcom"
+                    : minimizedTables[table.id]
+                      ? "Comanda minimizada"
+                    : resolveTableStatus(table) === "available"
+                      ? "Mesa disponivel"
+                      : "Mesa ocupada"
+                }
+              >
+                <span className="table-icon-drawing" aria-hidden="true">
+                  <span className="table-top" />
+                  <span className="table-leg leg-left" />
+                  <span className="table-leg leg-right" />
+                </span>
+                <strong>{table.number}</strong>
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
 
-        {!isComandaOpen && (
-          <button className="primary" onClick={() => setIsComandaOpen(true)}>
-            <Plus size={16} /> {hasOpenOrderForSelectedTable ? "Abrir comanda existente" : "Abrir comanda"}
-          </button>
-        )}
+      {tableActionTarget && (
+        <div className="modal-backdrop" onClick={() => setTableActionTarget(null)}>
+          <div className="modal-panel table-action-modal" onClick={(event) => event.stopPropagation()}>
+            <h4>Mesa {tableActionTarget.replace("mesa_", "")} ocupada</h4>
+            <p>Escolha como deseja continuar.</p>
+            <button
+              className="primary compact"
+              type="button"
+              onClick={() => {
+                const target = tableActionTarget;
+                setTableActionTarget(null);
+                openComandaForTable(target);
+              }}
+            >
+              Editar comanda
+            </button>
+            <button
+              className="secondary compact"
+              type="button"
+              onClick={() => {
+                setCheckoutTableId(tableActionTarget);
+                setCheckoutReady(true);
+                setIsPaymentCollapsed(false);
+                setPaymentReviewMode(false);
+                setTableActionTarget(null);
+              }}
+            >
+              Ir para pagamento
+            </button>
+          </div>
+        </div>
+      )}
 
-        {isComandaOpen ? (
-          <>
-            {currentTableOpenOrders.length > 0 && (
+      {isComandaOpen && (
+        <div className="modal-backdrop" onClick={minimizeComanda}>
+          <div className="modal-panel comanda-modal-panel" onClick={(event) => event.stopPropagation()}>
+            <div className="comanda-modal-header">
+              <strong>Comanda - Mesa {tableId.replace("mesa_", "")}</strong>
+              <button
+                type="button"
+                className="secondary compact comanda-collapse-btn"
+                onClick={() => setIsComandaCollapsed((prev) => !prev)}
+              >
+                <ChevronsDown size={15} />
+              </button>
+            </div>
+            {!isComandaCollapsed && currentTableOpenOrders.length > 0 && (
               <div className="existing-order-panel">
-                <h4>Itens ja lancados nesta mesa</h4>
+                <h4>Itens ja lancados na mesa {tableId.replace("mesa_", "")}</h4>
                 <div className="list">
                   {currentTableOpenOrders.map((order) => (
                     <article key={order.id} className="list-card existing-order-card">
@@ -1165,16 +1607,6 @@ function Operation({ state, token, runAction, refresh, notify }) {
                                 <strong>{item.quantity}x {item.name}</strong>
                                 <span>{money(item.subtotal ?? (item.quantity * (item.unit_price ?? 0)))}</span>
                               </div>
-                              <textarea
-                                defaultValue={item.notes || ""}
-                                placeholder="Observacoes do item"
-                                onBlur={(event) => {
-                                  const nextNotes = event.target.value;
-                                  if ((item.notes || "") !== nextNotes) {
-                                    updateExistingItem(order.id, lineRef, { notes: nextNotes });
-                                  }
-                                }}
-                              />
                               <div className="existing-order-item-actions">
                                 <label>
                                   Qtd
@@ -1203,205 +1635,480 @@ function Operation({ state, token, runAction, refresh, notify }) {
                 </div>
               </div>
             )}
-            <div className="filter-bar">
+            {!isComandaCollapsed && <div className="filter-bar">
               <input placeholder="Buscar produto no cardapio" value={query} onChange={(event) => setQuery(event.target.value)} />
-              <select value={category} onChange={(event) => setCategory(event.target.value)}>
-                {categories.map((item) => (
-                  <option key={item} value={item}>
-                    {item === "todas" ? "Todas as categorias" : item}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-row">
-              <label>
-                Produto
-                <select value={itemId} onChange={(event) => setItemId(event.target.value)} disabled={!filteredMenu.length}>
-                  {filteredMenu.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} - {money(item.price)}
-                    </option>
+              <div className="qty-stepper">
+                <button
+                  type="button"
+                  className="qty-step-btn qty-minus"
+                  onClick={() => setQuantity((prev) => Math.max(1, Number(prev || 1) - 1))}
+                >
+                  -
+                </button>
+                <input
+                  type="number"
+                  min="1"
+                  value={quantity}
+                  onChange={(event) => setQuantity(Math.max(1, Number(event.target.value || 1)))}
+                  placeholder="Qtd"
+                />
+                <button
+                  type="button"
+                  className="qty-step-btn qty-plus"
+                  onClick={() => setQuantity((prev) => Number(prev || 1) + 1)}
+                >
+                  +
+                </button>
+              </div>
+            </div>}
+            {!isComandaCollapsed && <div className="form-row stacked">
+              <div className="quick-product-picker">
+                <span className="quick-picker-label">Produtos encontrados (toque para adicionar)</span>
+                <div className="quick-product-list">
+                  {isSearchingOutro && (
+                    <button type="button" className="secondary quick-product-item">
+                      <span>Outro</span>
+                      <strong>Manual</strong>
+                    </button>
+                  )}
+                  {!shouldShowQuickProductList && (
+                    <div className="favorite-products-row" aria-label="Produtos favoritos">
+                      {favoriteMenuItems.map((item) => (
+                        <button
+                          key={`fav-${item.id}`}
+                          type="button"
+                          className="favorite-product-card"
+                          onClick={() => addDraftItem(item.id)}
+                        >
+                          <img
+                            src={item.image_url || FALLBACK_MENU_IMAGE}
+                            alt={item.name}
+                            onError={(event) => {
+                              if (event.currentTarget.src !== FALLBACK_MENU_IMAGE) {
+                                event.currentTarget.src = FALLBACK_MENU_IMAGE;
+                              }
+                            }}
+                          />
+                          <span>{item.name}</span>
+                          <small>{money(item.price)}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {shouldShowQuickProductList && filteredMenu.slice(0, 8).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="secondary quick-product-item"
+                      onClick={() => addDraftItem(item.id)}
+                    >
+                      <span>{item.name}</span>
+                      <strong>{money(item.price)}</strong>
+                    </button>
                   ))}
-                  {!filteredMenu.length && <option value="">Nenhum produto encontrado</option>}
-                </select>
-              </label>
-              <label>
-                Qtd
-                <input type="number" min="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
-              </label>
-              <button className="secondary compact" onClick={addDraftItem}>
-                <Plus size={16} /> Adicionar item
-              </button>
-            </div>
-            <label>
-              Observacoes do pedido
+                  {shouldShowQuickProductList && !filteredMenu.length && <p className="empty">Nenhum produto encontrado.</p>}
+                </div>
+                {isSearchingOutro && (
+                  <div className="quick-custom-item">
+                    <strong>Outro</strong>
+                    <div className="quick-custom-grid">
+                      <input
+                        placeholder="Nome do produto"
+                        value={customItemName}
+                        onChange={(event) => setCustomItemName(event.target.value)}
+                      />
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="Valor"
+                        value={customItemPrice}
+                        onChange={(event) => setCustomItemPrice(event.target.value)}
+                      />
+                    </div>
+                    <button type="button" className="secondary quick-product-item" onClick={addCustomDraftItem}>
+                      Adicionar Outro
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>}
+            {!isComandaCollapsed && <label>
+              Observacoes da comanda
               <textarea
                 placeholder="Ex.: retirar ingredientes, carne ao ponto, sem pimenta..."
-                value={itemNotes}
-                onChange={(event) => setItemNotes(event.target.value)}
+                value={comandaNotes}
+                onChange={(event) => setComandaNotes(event.target.value)}
               />
-            </label>
-            <div className="list">
+            </label>}
+            {!isComandaCollapsed && <div className="list">
               {draftItems.map((item, idx) => (
                 <article className="list-card" key={`${item.menu_item_id}-${idx}`}>
                   <div>
                     <strong>{item.quantity}x {item.name}</strong>
+                    <p>
+                      {money(
+                        (item.custom_unit_price
+                          ? Number(item.custom_unit_price)
+                          : Number(state.menu.find((menuItem) => menuItem.id === item.menu_item_id)?.price || 0)) *
+                          Number(item.quantity || 0),
+                      )}
+                    </p>
                     <p>{item.notes || "Sem observacoes"}</p>
                   </div>
                   <button className="secondary" onClick={() => removeDraftItem(idx)}>Remover</button>
                 </article>
               ))}
               {!draftItems.length && <p className="empty">Nenhum item adicionado na comanda.</p>}
-            </div>
+            </div>}
+            {!isComandaCollapsed && draftItems.length > 0 && (
+              <div className="comanda-total-breakdown">
+                <p className="comanda-total-discreet">Subtotal: {money(effectiveSubtotal)}</p>
+                <p className="comanda-total-discreet comanda-total-final">Total parcial: {money(effectiveSubtotal)}</p>
+              </div>
+            )}
             <button className="primary compact" onClick={() => createOrder(false)}>
               <Plus size={16} /> Fechar comanda
             </button>
-            <button className="secondary compact" onClick={cancelComanda}>
-              Cancelar comanda
+            <button className={`secondary compact ${cancelConfirmArmed ? "danger-btn" : ""}`} onClick={cancelComanda}>
+              {cancelConfirmArmed ? "Confirmar cancelamento" : "Cancelar comanda"}
             </button>
             {stockConflictMessage && (
               <div className="stock-conflict-box">
                 <p>{stockConflictMessage}</p>
-                <div className="stock-conflict-actions">
-                  <button
-                    className="primary compact"
-                    type="button"
-                    onClick={() => {
-                      setStockConflictMessage("");
-                      setStockConflictCanProceed(false);
-                      setStockConflictIgnored(true);
-                      stockConflictOverrideRef.current = true;
-                    }}
-                    disabled={isForcingOrder}
-                  >
-                    {isForcingOrder ? "Processando..." : "Ignorar aviso"}
-                  </button>
-                </div>
+                {stockConflictCanProceed && (
+                  <div className="stock-conflict-actions">
+                    <button
+                      className="primary compact"
+                      type="button"
+                      onClick={() => {
+                        setStockConflictMessage("");
+                        setStockConflictCanProceed(false);
+                        setStockConflictIgnored(true);
+                        stockConflictOverrideRef.current = true;
+                      }}
+                      disabled={isForcingOrder}
+                    >
+                      {isForcingOrder ? "Processando..." : "Ignorar aviso"}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-          </>
-        ) : null}
-
-        <h3>Mesas</h3>
-        <div className="tile-grid waiter-table-grid">
-          {state.tables.map((table) => (
-            <div className="tile table-tile-round" key={table.id}>
-              <div
-                className={`table-round ${
-                  resolveTableStatus(table) === "available" ? "available" : "busy"
-                } ${pendingWaiterCallTableIds.has(table.id) ? "is-calling" : ""}`}
-                aria-label={
-                  pendingWaiterCallTableIds.has(table.id)
-                    ? "Mesa chamando garcom"
-                    : resolveTableStatus(table) === "available"
-                      ? "Mesa disponivel"
-                      : "Mesa ocupada"
-                }
-              >
-                <span className="table-icon-drawing" aria-hidden="true">
-                  <span className="table-top" />
-                  <span className="table-leg leg-left" />
-                  <span className="table-leg leg-right" />
-                </span>
-                <strong>{table.number}</strong>
-              </div>
-            </div>
-          ))}
+          </div>
         </div>
-      </section>
+      )}
 
-      <section className="panel">
-        <h3>Fechar conta</h3>
-        <div className="waiter-payment">
-          <label>
-            Mesa
-            <select
-              value={checkoutTableId}
-              onChange={(event) => {
-                setCheckoutTableId(event.target.value);
-                setCheckoutReady(false);
-              }}
-            >
-              {state.tables.map((table) => (
-                <option key={table.id} value={table.id}>Mesa {table.number}</option>
-              ))}
-            </select>
-          </label>
-          <button className="secondary" type="button" onClick={() => setCheckoutReady(true)}>
-            Selecionar mesa
-          </button>
-          {checkoutReady && (
-            <>
-              <label>
-                Forma de pagamento
-                <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-                  <option value="pix">Pix</option>
-                  <option value="credit_card">Cartao de credito</option>
-                  <option value="debit_card">Cartao de debito</option>
-                  <option value="cash">Dinheiro</option>
-                  <option value="meal_voucher">Vale-refeicao</option>
-                </select>
-              </label>
-              {paymentMethod === "cash" && (
+      {checkoutReady && (
+        <div className="modal-backdrop" onClick={() => { setCheckoutReady(false); setIsPaymentCollapsed(false); setPaymentReviewMode(false); }}>
+          <div className="modal-panel comanda-modal-panel payment-modal-panel" onClick={(event) => event.stopPropagation()}>
+            <div className="comanda-modal-header">
+              <strong>Fechar conta - Mesa {checkoutTableId.replace("mesa_", "")}</strong>
+              <button
+                type="button"
+                className="secondary compact comanda-collapse-btn"
+                onClick={() => setIsPaymentCollapsed((prev) => !prev)}
+              >
+                <ChevronsDown size={15} />
+              </button>
+            </div>
+
+            {!isPaymentCollapsed && !paymentReviewMode && (
+              <>
+                <div className="waiter-payment-selected-table">
+                  <span>Mesa selecionada</span>
+                  <strong>Mesa {checkoutTableId.replace("mesa_", "")}</strong>
+                </div>
                 <label>
-                  Valor recebido
-                  <input type="number" min="0" step="0.01" value={receivedAmount} onChange={(event) => setReceivedAmount(event.target.value)} />
+                  Forma de pagamento
+                  <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
+                    <option value="pix">Pix</option>
+                    <option value="credit_card">Cartao de credito</option>
+                    <option value="debit_card">Cartao de debito</option>
+                    <option value="cash">Dinheiro</option>
+                    <option value="meal_voucher">Vale-refeicao</option>
+                  </select>
                 </label>
-              )}
-              <div className="waiter-payment-summary">
-                <strong>Consumo da mesa</strong>
-                <div className="list slim">
-                  {selectedTableOpenOrders.map((order) => {
-                    const origin = order.created_channel === "customer_qr" || order.created_by === "customer_qr"
-                      ? "Cardapio digital (cupom 5%)"
-                      : "Comanda garcom (sem desconto)";
-                    const orderSubtotal = order.subtotal ?? order.total ?? 0;
-                    const orderDiscount = order.discount ?? 0;
-                    const orderTotal = order.total ?? orderSubtotal - orderDiscount;
+                {paymentMethod === "credit_card" && (
+                  <label>
+                    Parcelamento
+                    <select value={creditInstallments} onChange={(event) => setCreditInstallments(Math.max(1, Number(event.target.value || 1)))}>
+                      {Array.from({ length: 12 }, (_, idx) => idx + 1).map((n) => (
+                        <option key={`inst-${n}`} value={n}>{n}x</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {paymentMethod === "cash" && (
+                  <label>
+                    Valor recebido
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="0,00"
+                      value={receivedAmount}
+                      onChange={(event) => setReceivedAmount(formatCurrencyBRLInput(event.target.value))}
+                    />
+                  </label>
+                )}
+                <div className="waiter-adjustments">
+                  <label className="waiter-adjustment-row">
+                    <input
+                      type="checkbox"
+                      checked={splitEnabled}
+                      onChange={(event) => toggleSplitMode(event.target.checked)}
+                    />
+                    <span>Dividir conta</span>
+                    <span />
+                  </label>
+                  {splitEnabled && (
+                    <div className="split-payers-wrap">
+                      <div className="split-payers-row">
+                        {splitPayers.map((payer) => (
+                          <button
+                            key={payer.id}
+                            type="button"
+                            className={`split-payer-btn ${selectedSplitPayerId === payer.id ? "is-selected" : ""} ${payer.status === "paid" ? "is-paid" : ""}`}
+                            onClick={() => selectSplitPayer(payer.id)}
+                          >
+                            <User size={14} />
+                            <span>{payer.label}</span>
+                            {payer.status === "paid" && <small>Pago</small>}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="split-add-btn"
+                        aria-label="Adicionar pessoa"
+                        onClick={addSplitPayer}
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                  )}
+                  {splitEnabled && (
+                    <label>
+                      Valor desta pessoa
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0,00"
+                        value={splitCustomAmount}
+                        onChange={(event) => setSplitCustomAmount(formatCurrencyBRLInput(event.target.value))}
+                      />
+                    </label>
+                  )}
+                  {splitEnabled && splitInlineStatus && (
+                    <p className="split-inline-status">{splitInlineStatus}</p>
+                  )}
+                  <label className="waiter-adjustment-row">
+                    <input
+                      type="checkbox"
+                      checked={checkoutDiscountEnabled}
+                      onChange={(event) => setCheckoutDiscountEnabled(event.target.checked)}
+                    />
+                    <span>Aplicar desconto (%)</span>
+                    <div className={`qty-stepper qty-stepper-inline ${!checkoutDiscountEnabled ? "is-disabled" : ""}`}>
+                      <button
+                        type="button"
+                        className="qty-step-btn qty-minus"
+                        disabled={!checkoutDiscountEnabled}
+                        onClick={() => setCheckoutDiscountPercent((prev) => Math.max(0, Number(prev || 0) - 1))}
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.01"
+                        disabled={!checkoutDiscountEnabled}
+                        value={checkoutDiscountPercent}
+                        onChange={(event) => setCheckoutDiscountPercent(Math.max(0, Math.min(100, Number(event.target.value || 0))))}
+                      />
+                      <button
+                        type="button"
+                        className="qty-step-btn qty-plus"
+                        disabled={!checkoutDiscountEnabled}
+                        onClick={() => setCheckoutDiscountPercent((prev) => Math.min(100, Number(prev || 0) + 1))}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </label>
+                  <label className="waiter-adjustment-row">
+                    <input
+                      type="checkbox"
+                      checked={checkoutServiceEnabled}
+                      onChange={(event) => setCheckoutServiceEnabled(event.target.checked)}
+                    />
+                    <span>Taxa de servico (%)</span>
+                    <div className={`qty-stepper qty-stepper-inline ${!checkoutServiceEnabled ? "is-disabled" : ""}`}>
+                      <button
+                        type="button"
+                        className="qty-step-btn qty-minus"
+                        disabled={!checkoutServiceEnabled}
+                        onClick={() => setCheckoutServicePercent((prev) => Math.max(0, Number(prev || 0) - 1))}
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.01"
+                        disabled={!checkoutServiceEnabled}
+                        value={checkoutServicePercent}
+                        onChange={(event) => setCheckoutServicePercent(Math.max(0, Math.min(100, Number(event.target.value || 0))))}
+                      />
+                      <button
+                        type="button"
+                        className="qty-step-btn qty-plus"
+                        disabled={!checkoutServiceEnabled}
+                        onClick={() => setCheckoutServicePercent((prev) => Math.min(100, Number(prev || 0) + 1))}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </label>
+                </div>
+                <div className="waiter-payment-summary">
+                  <strong>Consumo da mesa</strong>
+                  <div className="list slim">
+                    {selectedTableOpenOrders.map((order) => {
+                      const origin = order.created_channel === "customer_qr" || order.created_by === "customer_qr"
+                        ? "Cardapio digital (cupom 5%)"
+                        : "Comanda garcom (sem desconto)";
+                      const orderSubtotal = order.subtotal ?? order.total ?? 0;
+                      const orderDiscount = order.discount ?? 0;
+                      const orderTotal = order.total ?? orderSubtotal - orderDiscount;
 
-                    return (
-                      <article key={order.id} className="list-card order-summary-card">
-                        <div>
-                          <div className="order-summary-head">
-                            <strong>{order.id}</strong>
-                            <span className="order-origin-badge">{origin}</span>
+                      return (
+                        <article key={order.id} className="list-card order-summary-card">
+                          <div>
+                            <div className="order-summary-head">
+                              <strong>{order.id}</strong>
+                              <span className="order-origin-badge">{origin}</span>
+                            </div>
+                            <p>
+                              {(order.items || [])
+                                .map((item) => `${item.quantity}x ${item.name}${item.notes ? ` (${item.notes})` : ""}`)
+                                .join(", ")}
+                            </p>
+                            <div className="order-financial-lines">
+                              <span>Subtotal: {money(orderSubtotal)}</span>
+                              {orderDiscount > 0 && <span>Desconto: -{money(orderDiscount)}</span>}
+                              <strong>Total: {money(orderTotal)}</strong>
+                            </div>
                           </div>
-                          <p>
-                            {(order.items || [])
-                              .map((item) => `${item.quantity}x ${item.name}${item.notes ? ` (${item.notes})` : ""}`)
-                              .join(", ")}
-                          </p>
-                          <div className="order-financial-lines">
-                            <span>Subtotal: {money(orderSubtotal)}</span>
-                            {orderDiscount > 0 && <span>Desconto: -{money(orderDiscount)}</span>}
-                            <strong>Total: {money(orderTotal)}</strong>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                  {!selectedTableOpenOrders.length && <p className="empty">Nenhum consumo em aberto nesta mesa.</p>}
+                        </article>
+                      );
+                    })}
+                    {!selectedTableOpenOrders.length && <p className="empty">Nenhum consumo em aberto nesta mesa.</p>}
+                  </div>
+                  <div className="waiter-payment-total">
+                    <span>{hasSubtotalDiff ? "Subtotal da conta" : "Total base da conta"}</span>
+                    <strong>{money(selectedTableSubtotal)}</strong>
+                  </div>
+                  {selectedTableDiscount > 0 && (
+                    <div className="waiter-payment-total waiter-payment-discount">
+                      <span>Desconto total</span>
+                      <strong>-{money(selectedTableDiscount)}</strong>
+                    </div>
+                  )}
+                  {hasSubtotalDiff && (
+                    <div className="waiter-payment-total">
+                      <span>Total da conta</span>
+                      <strong>{money(selectedTableTotal)}</strong>
+                    </div>
+                  )}
+                  {checkoutDiscountEnabled && (
+                    <div className="waiter-payment-total waiter-payment-discount">
+                      <span>Desconto adicional</span>
+                      <strong>-{money(checkoutDiscountValue)}</strong>
+                    </div>
+                  )}
+                  {checkoutServiceEnabled && (
+                    <div className="waiter-payment-total">
+                      <span>Taxa de servico</span>
+                      <strong>+{money(checkoutServiceValue)}</strong>
+                    </div>
+                  )}
+                  <div className="waiter-payment-total waiter-payment-final">
+                    <span>Total final para pagamento</span>
+                    <strong>{money(checkoutFinalTotal)}</strong>
+                  </div>
+                  {splitEnabled && (
+                    <div className="waiter-payment-total">
+                      <span>Sugerido por pessoa ({splitPeopleCount}x)</span>
+                      <strong>{money(splitPerPerson)}</strong>
+                    </div>
+                  )}
+                  {splitEnabled && (
+                    <div className="waiter-payment-total">
+                      <span>Ja recebido</span>
+                      <strong>{money(splitPaidTotal)}</strong>
+                    </div>
+                  )}
+                  {splitEnabled && (
+                    <div className="waiter-payment-total waiter-payment-final">
+                      <span>Restante a receber</span>
+                      <strong>{money(splitRemainingTotal)}</strong>
+                    </div>
+                  )}
+                </div>
+                {paymentMethod === "pix" && (
+                  <div className="pix-preview-card">
+                    <strong>Pix pronto para cobrar</strong>
+                    <p>Chave: pix@{(state.tenant?.id || "restaurante").replace(/[^a-zA-Z0-9]/g, "")}.com</p>
+                    <p className="pix-code">Ref: {pixReferenceCode || `PIX-${checkoutTableId.replace("mesa_", "")}`}</p>
+                  </div>
+                )}
+              </>
+            )}
+            {!isPaymentCollapsed && paymentReviewMode && (
+              <div className="waiter-payment-summary">
+                <strong>Resumo de pagamento</strong>
+                <div className="list slim">
+                  {splitPayers.map((payer) => (
+                    <article className="list-card" key={`review-${payer.id}`}>
+                      <div>
+                        <strong>{payer.label}</strong>
+                        <p>{payer.status === "paid" ? "Pago" : "Pendente"}</p>
+                      </div>
+                      <span>{money(Number(payer.paidAmount || 0))}</span>
+                    </article>
+                  ))}
                 </div>
                 <div className="waiter-payment-total">
-                  <span>Subtotal da conta</span>
-                  <strong>{money(selectedTableSubtotal)}</strong>
+                  <span>Forma de pagamento</span>
+                  <strong>{paymentLabels[paymentMethod] || paymentMethod}</strong>
                 </div>
-                {selectedTableDiscount > 0 && (
-                  <div className="waiter-payment-total waiter-payment-discount">
-                    <span>Desconto total</span>
-                    <strong>-{money(selectedTableDiscount)}</strong>
+                {paymentMethod === "credit_card" && (
+                  <div className="waiter-payment-total">
+                    <span>Parcelamento</span>
+                    <strong>{creditInstallments}x</strong>
                   </div>
                 )}
                 <div className="waiter-payment-total">
-                  <span>Total da conta</span>
-                  <strong>{money(selectedTableTotal)}</strong>
+                  <span>Total pago</span>
+                  <strong>{money(splitPaidTotal)}</strong>
+                </div>
+                <div className="waiter-payment-total waiter-payment-final">
+                  <span>Restante</span>
+                  <strong>{money(splitRemainingTotal)}</strong>
                 </div>
               </div>
-              <button className="primary" onClick={closePaymentAtWaiter}>Finalizar pagamento</button>
-            </>
-          )}
+            )}
+              <button className="primary" onClick={handlePaymentPrimaryAction}>
+                {splitEnabled ? (splitAllPaid ? (paymentReviewMode ? "Confirmar fechamento" : "Revisar") : "Receber") : "Finalizar pagamento"}
+              </button>
+          </div>
         </div>
+      )}
 
+      <section className="panel">
         <h3>
           <ChefHat size={18} /> Cozinha KDS
         </h3>

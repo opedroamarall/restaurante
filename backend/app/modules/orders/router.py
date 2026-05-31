@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.rbac import Role, require_roles
 from app.core.store import DATASTORE
-from app.modules.orders.schemas import CheckoutRequest, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderStatus
+from app.modules.orders.schemas import CheckoutRequest, OrderChargeUpdate, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderStatus
 from app.modules.orders.service import add_event, build_order_lines, get_table, subtract_inventory_for_order
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -14,10 +14,18 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 def _recalculate_order_amounts(order: dict):
     subtotal = round(sum((item.get("subtotal") or 0) for item in order.get("items", [])), 2)
     channel = order.get("created_channel") or ("customer_qr" if order.get("created_by") == "customer_qr" else "waiter_manual")
-    discount = round(subtotal * 0.05, 2) if channel == "customer_qr" else 0.0
+    if channel == "customer_qr":
+        discount = round(subtotal * 0.05, 2)
+        service_fee = 0.0
+    else:
+        waiter_discount_percent = float(order.get("waiter_discount_percent") or 0)
+        waiter_service_fee_percent = float(order.get("waiter_service_fee_percent") or 0)
+        discount = round(subtotal * (waiter_discount_percent / 100), 2)
+        service_fee = round(subtotal * (waiter_service_fee_percent / 100), 2)
     order["subtotal"] = subtotal
     order["discount"] = discount
-    order["total"] = round(subtotal - discount, 2)
+    order["service_fee"] = service_fee
+    order["total"] = round(subtotal - discount + service_fee, 2)
 
 
 @router.get("")
@@ -52,8 +60,14 @@ def create_order(payload: OrderCreate, user=Depends(require_roles(Role.WAITER, R
         "customer_id": payload.customer_id,
         "items": lines,
         "subtotal": total,
-        "discount": 0.0,
-        "total": total,
+        "waiter_discount_percent": payload.waiter_discount_percent,
+        "waiter_service_fee_percent": payload.waiter_service_fee_percent,
+        "discount": round(total * (payload.waiter_discount_percent / 100), 2),
+        "service_fee": round(total * (payload.waiter_service_fee_percent / 100), 2),
+        "total": round(
+            total - round(total * (payload.waiter_discount_percent / 100), 2) + round(total * (payload.waiter_service_fee_percent / 100), 2),
+            2,
+        ),
         "status": "pending",
         "created_by": user["id"],
         "created_channel": "waiter_manual",
@@ -154,12 +168,59 @@ def remove_order_item(
         raise HTTPException(status_code=404, detail="Item da comanda nao encontrado.")
 
     if not next_items:
-        raise HTTPException(status_code=400, detail="A comanda nao pode ficar sem itens. Adicione novos itens antes de remover todos.")
+        order["items"] = []
+        order["subtotal"] = 0.0
+        order["discount"] = 0.0
+        order["service_fee"] = 0.0
+        order["total"] = 0.0
+        order["status"] = "cancelled"
+        order["cancelled_at"] = datetime.now().isoformat(timespec="seconds")
+        order["cancelled_by_user_id"] = user["id"]
+        add_event(tenant_id, "order_cancelled_by_item_removal", {"order_id": order_id, "line_id": line_id})
+
+        has_other_open_orders = any(
+            item["table_id"] == order["table_id"] and item["status"] not in {"paid", "cancelled"}
+            for item in DATASTORE["orders"][tenant_id]
+        )
+        if not has_other_open_orders:
+            table = get_table(tenant_id, order["table_id"])
+            if table:
+                table["status"] = "available"
+                table["customer_id"] = None
+        return {"order": order, "removed_line": removed}
 
     order["items"] = next_items
     _recalculate_order_amounts(order)
     add_event(tenant_id, "order_item_removed", {"order_id": order_id, "line_id": line_id})
     return {"order": order, "removed_line": removed}
+
+
+@router.patch("/{order_id}/charges")
+def update_order_charges(
+    order_id: str,
+    payload: OrderChargeUpdate,
+    user=Depends(require_roles(Role.WAITER, Role.MANAGER, Role.ADMIN)),
+):
+    tenant_id = user["tenant_id"]
+    order = next((item for item in DATASTORE["orders"][tenant_id] if item["id"] == order_id), None)
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido nao encontrado.")
+    if order["status"] in {"paid", "cancelled"}:
+        raise HTTPException(status_code=400, detail="Nao e possivel alterar pedido encerrado.")
+
+    order["waiter_discount_percent"] = payload.waiter_discount_percent
+    order["waiter_service_fee_percent"] = payload.waiter_service_fee_percent
+    _recalculate_order_amounts(order)
+    add_event(
+        tenant_id,
+        "order_charges_updated",
+        {
+            "order_id": order_id,
+            "waiter_discount_percent": payload.waiter_discount_percent,
+            "waiter_service_fee_percent": payload.waiter_service_fee_percent,
+        },
+    )
+    return {"order": order}
 
 
 @router.post("/{order_id}/status")
@@ -191,21 +252,51 @@ def checkout_table(
     if not open_orders:
         raise HTTPException(status_code=400, detail="Mesa sem consumo em aberto.")
 
-    total = round(sum(order["total"] for order in open_orders), 2)
-    paid_amount = round(payload.paid_amount if payload.paid_amount is not None else total, 2)
-    if paid_amount < total:
-        raise HTTPException(status_code=400, detail="Valor pago menor que o total da conta.")
+    base_total = round(sum(order["total"] for order in open_orders), 2)
+    discount_amount = round((base_total * payload.discount_percent) / 100, 2)
+    service_fee_amount = round((base_total * payload.service_fee_percent) / 100, 2)
+    total = round(max(base_total - discount_amount + service_fee_amount, 0), 2)
+    open_order_ids = [order["id"] for order in open_orders]
+    current_session_key = "|".join(sorted(open_order_ids))
+    partial_received = round(
+        sum(
+            item.get("paid_amount", 0)
+            for item in DATASTORE["payments"][tenant_id]
+            if item.get("status") == "partial"
+            and item.get("table_id") == table_id
+            and item.get("session_key") == current_session_key
+        ),
+        2,
+    )
+    remaining_before = round(max(total - partial_received, 0), 2)
+    if remaining_before <= 0:
+        raise HTTPException(status_code=400, detail="Esta conta ja foi totalmente quitada.")
+
+    paid_amount = round(payload.paid_amount if payload.paid_amount is not None else remaining_before, 2)
+    if paid_amount <= 0:
+        raise HTTPException(status_code=400, detail="Valor pago invalido.")
+    if paid_amount < remaining_before and not payload.allow_partial:
+        raise HTTPException(status_code=400, detail="Valor pago menor que o restante da conta.")
 
     paid_at = datetime.now().isoformat(timespec="seconds")
+    is_partial = paid_amount < remaining_before
     payment = {
         "id": f"pay_{uuid4().hex[:10]}",
         "table_id": table_id,
-        "order_ids": [order["id"] for order in open_orders],
+        "order_ids": open_order_ids,
+        "session_key": current_session_key,
         "method": payload.payment_method.value,
-        "amount": total,
+        "base_amount": base_total,
+        "discount_percent": payload.discount_percent,
+        "discount_amount": discount_amount,
+        "service_fee_percent": payload.service_fee_percent,
+        "service_fee_amount": service_fee_amount,
+        "amount": remaining_before if is_partial else total,
         "paid_amount": paid_amount,
-        "change": round(max(paid_amount - total, 0), 2),
-        "status": "approved",
+        "change": round(max(paid_amount - remaining_before, 0), 2),
+        "status": "partial" if is_partial else "approved",
+        "remaining_after": round(max(remaining_before - paid_amount, 0), 2),
+        "split_people": payload.split_people,
         "external_reference": payload.external_reference,
         "approved_at": paid_at,
         "processor": "manual_pdv_demo",
@@ -215,33 +306,53 @@ def checkout_table(
     }
     DATASTORE["payments"][tenant_id].append(payment)
 
-    for order in open_orders:
-        order["status"] = "paid"
-        order["paid_at"] = paid_at
-        order["payment_id"] = payment["id"]
+    if not is_partial:
+        for order in open_orders:
+            order["status"] = "paid"
+            order["paid_at"] = paid_at
+            order["payment_id"] = payment["id"]
 
-    table = get_table(tenant_id, table_id)
-    if table:
-        table["status"] = "available"
-        table["customer_id"] = None
+        table = get_table(tenant_id, table_id)
+        if table:
+            table["status"] = "available"
+            table["customer_id"] = None
 
-    fiscal_event = add_event(
-        tenant_id,
-        "fiscal_invoice_requested",
-        {"table_id": table_id, "total": total, "payment_method": payload.payment_method.value, "payment_id": payment["id"]},
-    )
+        fiscal_event = add_event(
+            tenant_id,
+            "fiscal_invoice_requested",
+            {"table_id": table_id, "base_total": base_total, "total": total, "payment_method": payload.payment_method.value, "payment_id": payment["id"]},
+        )
+        add_event(
+            tenant_id,
+            "payment_completed",
+            {
+                "table_id": table_id,
+                "payment_id": payment["id"],
+                "received_by_role": user["role"],
+                "received_by_name": user["name"],
+                "base_total": base_total,
+                "total": total,
+            },
+        )
+        return {"status": "paid", "total": total, "remaining": 0, "payment": payment, "fiscal_event": fiscal_event}
+
     add_event(
         tenant_id,
-        "payment_completed",
+        "payment_partial",
         {
             "table_id": table_id,
             "payment_id": payment["id"],
             "received_by_role": user["role"],
             "received_by_name": user["name"],
-            "total": total,
+            "remaining_after": payment["remaining_after"],
         },
     )
-    return {"status": "paid", "total": total, "payment": payment, "fiscal_event": fiscal_event}
+    return {
+        "status": "partial",
+        "total": total,
+        "remaining": payment["remaining_after"],
+        "payment": payment,
+    }
 
 
 @router.post("/tables/{table_id}/cancel")

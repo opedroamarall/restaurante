@@ -698,6 +698,7 @@ select {
   border: 0;
   border-radius: 6px;
   font-weight: 800;
+  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
 }
 
 .primary {
@@ -713,6 +714,16 @@ select {
 .ghost {
   color: #dbeafe;
   background: rgba(255, 255, 255, 0.08);
+}
+
+.primary:hover,
+.secondary:hover {
+  filter: brightness(1.02);
+}
+
+.primary:active,
+.secondary:active {
+  transform: scale(0.98);
 }
 
 .compact {
@@ -873,9 +884,8 @@ select {
 }
 
 .sidebar-alert-box {
-  position: absolute;
-  top: 0;
-  right: 0;
+  position: relative;
+  margin-left: auto;
 }
 
 .waiter-alert-emoji-btn {
@@ -1075,6 +1085,16 @@ select {
   justify-content: center;
   gap: 4px;
   border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.table-round:hover {
+  transform: translateY(-1px);
+}
+
+.table-round.is-selected {
+  box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.22);
 }
 
 .table-round strong {
@@ -1126,6 +1146,12 @@ select {
   background: #fee2e2;
   border-color: #fca5a5;
   color: #b91c1c;
+}
+
+.table-round.is-minimized {
+  background: #fef9c3;
+  border-color: #fde047;
+  color: #854d0e;
 }
 
 .table-round.is-calling {
@@ -1246,9 +1272,228 @@ select {
 
 .existing-order-item-actions {
   display: grid;
-  grid-template-columns: 96px 1fr;
+  grid-template-columns: 92px 1fr;
   gap: 8px;
   align-items: end;
+}
+
+.quick-product-picker {
+  display: grid;
+  gap: 8px;
+}
+
+.quick-picker-label {
+  font-size: 12px;
+  color: #475569;
+  font-weight: 700;
+}
+
+.quick-product-list {
+  display: grid;
+  gap: 6px;
+}
+
+.favorite-products-row {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 96px;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 2px 6px 6px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 transparent;
+}
+
+.favorite-products-row::-webkit-scrollbar {
+  height: 6px;
+}
+
+.favorite-products-row::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.favorite-products-row::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 999px;
+}
+
+.favorite-product-card {
+  min-height: 98px;
+  border: 1px solid #dbe4ef;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  padding: 6px;
+  display: grid;
+  grid-template-rows: 58px 1fr auto;
+  gap: 3px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  scroll-snap-align: start;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.favorite-product-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 16px rgba(15, 23, 42, 0.10);
+  border-color: #a7c8e8;
+}
+
+.favorite-product-card:active {
+  transform: scale(0.97);
+}
+
+.favorite-product-card img {
+  width: 100%;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.favorite-product-card span {
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: left;
+  color: #0f172a;
+  font-weight: 700;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.favorite-product-card small {
+  font-size: 10px;
+  line-height: 1;
+  color: #16a34a;
+  font-weight: 800;
+  text-align: left;
+}
+
+.quick-product-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  padding: 0 12px;
+  min-height: 40px;
+}
+
+.quick-product-item strong {
+  color: #0f766e;
+  font-size: 12px;
+}
+
+.quick-custom-item {
+  margin-top: 6px;
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.quick-custom-grid {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 8px;
+}
+
+.comanda-total-discreet {
+  margin: -4px 0 2px;
+  text-align: right;
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.comanda-total-breakdown {
+  display: grid;
+  gap: 2px;
+}
+
+.comanda-total-final {
+  color: #0f766e;
+  font-size: 13px;
+}
+
+.waiter-adjustments {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #dbe4ef;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.waiter-adjustment-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 86px;
+  gap: 8px;
+  align-items: center;
+}
+
+.waiter-adjustment-row span {
+  font-size: 12px;
+  color: #334155;
+  font-weight: 700;
+}
+
+.qty-stepper {
+  display: grid;
+  grid-template-columns: 36px 74px 36px;
+  gap: 4px;
+  align-items: center;
+  justify-content: end;
+}
+
+.qty-step-btn {
+  min-height: 34px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff;
+  cursor: pointer;
+  padding: 0;
+}
+
+.qty-minus {
+  background: #dc2626;
+}
+
+.qty-plus {
+  background: #16a34a;
+}
+
+.qty-stepper input {
+  min-height: 34px;
+  text-align: center;
+  padding: 0;
+}
+
+.qty-stepper-inline {
+  grid-template-columns: 24px 36px 24px;
+  gap: 2px;
+  justify-content: start;
+  width: 84px;
+}
+
+.qty-stepper-inline .qty-step-btn {
+  min-height: 24px;
+  font-size: 14px;
+  border-radius: 5px;
+}
+
+.qty-stepper-inline input {
+  min-height: 24px;
+  font-size: 12px;
+}
+
+.qty-stepper.is-disabled {
+  opacity: 0.55;
 }
 
 .waiter-payment-summary {
@@ -1263,6 +1508,137 @@ select {
 .waiter-payment-summary > strong {
   font-size: 13px;
   color: #0f172a;
+}
+
+.waiter-payment-selected-table {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border: 1px solid #dbe4ef;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.waiter-payment-selected-table span {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.waiter-payment-selected-table strong {
+  color: #0f172a;
+}
+
+.waiter-payment-final {
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 8px;
+}
+
+.table-action-modal {
+  width: min(360px, 92vw);
+  display: grid;
+  gap: 10px;
+}
+
+.table-action-modal h4 {
+  margin: 0;
+}
+
+.table-action-modal p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.split-payers-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.split-payers-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.split-add-btn {
+  border: 1px solid #14b8a6;
+  background: #ecfeff;
+  color: #0f766e;
+  border-radius: 8px;
+  min-width: 30px;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.split-payer-btn {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  border-radius: 999px;
+  min-height: 34px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.split-payer-btn small {
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.split-payer-btn.is-selected {
+  border-color: #14b8a6;
+  background: #ecfeff;
+}
+
+.split-payer-btn.is-paid {
+  border-color: #22c55e;
+  background: #ecfdf5;
+  color: #166534;
+}
+
+.split-inline-status {
+  margin: 0;
+  font-size: 12px;
+  color: #0f766e;
+  font-weight: 700;
+}
+
+.pix-preview-card {
+  border: 1px dashed #14b8a6;
+  background: #f0fdfa;
+  border-radius: 8px;
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+}
+
+.pix-preview-card strong {
+  font-size: 13px;
+  color: #0f766e;
+}
+
+.pix-preview-card p {
+  margin: 0;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.pix-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 .order-summary-card {
@@ -1683,6 +2059,25 @@ select {
   background: #fff;
 }
 
+.comanda-modal-panel {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100vh - 90px);
+  overflow: auto;
+}
+
+.comanda-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comanda-collapse-btn {
+  min-height: 30px;
+  min-width: 34px;
+  padding: 0;
+}
+
 .wizard-step {
   margin: 0;
   color: #64748b;
@@ -1695,6 +2090,118 @@ select {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+/* Garcom sempre em formato mobile/tablet (retrato) */
+.app-shell.role-garcom {
+  grid-template-columns: 1fr;
+  justify-items: center;
+}
+
+.app-shell.role-garcom .sidebar,
+.app-shell.role-garcom .content {
+  width: min(100%, 760px);
+}
+
+.app-shell.role-garcom .sidebar {
+  min-height: auto;
+  padding: 12px;
+  gap: 10px;
+  border-bottom: 1px solid #243247;
+}
+
+.app-shell.role-garcom .sidebar-title {
+  font-size: 15px;
+}
+
+.app-shell.role-garcom .sidebar nav {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.app-shell.role-garcom .sidebar nav button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.app-shell.role-garcom .content {
+  padding: 12px;
+  gap: 12px;
+}
+
+.app-shell.role-garcom .topbar {
+  min-height: 0;
+  padding: 10px 12px;
+  gap: 10px;
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.app-shell.role-garcom .topbar h2 {
+  font-size: 16px;
+}
+
+.app-shell.role-garcom .topbar button.secondary {
+  width: 100%;
+  justify-content: center;
+}
+
+.app-shell.role-garcom .topbar-actions {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.app-shell.role-garcom .waiter-alert-popover {
+  left: 0;
+  right: auto;
+  width: 100%;
+}
+
+.app-shell.role-garcom .sidebar-alert-box {
+  top: 0;
+  right: 0;
+}
+
+.app-shell.role-garcom .sidebar-alert-popover {
+  left: auto;
+  right: 0;
+  width: min(360px, calc(100vw - 24px));
+}
+
+.app-shell.role-garcom .grid.two,
+.app-shell.role-garcom .operation-screen {
+  grid-template-columns: 1fr;
+}
+
+.app-shell.role-garcom .operation-screen .panel {
+  padding: 14px;
+}
+
+.app-shell.role-garcom .operation-screen .panel h3 {
+  font-size: 15px;
+}
+
+.app-shell.role-garcom .operation-screen .form-row,
+.app-shell.role-garcom .modal-actions {
+  grid-template-columns: 1fr;
+}
+
+.app-shell.role-garcom .operation-screen .list-card {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.app-shell.role-garcom .operation-screen .list-card > button,
+.app-shell.role-garcom .operation-screen .list-card .secondary {
+  width: 100%;
+  justify-content: center;
 }
 
 @media (max-width: 980px) {

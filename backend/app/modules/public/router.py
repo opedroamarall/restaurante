@@ -74,12 +74,16 @@ def public_create_order(payload: PublicOrderCreate):
         (item for item in DATASTORE["customers"][TENANT_ID] if item["id"] == payload.customer_id),
         None,
     )
-    if not customer:
-        raise HTTPException(status_code=404, detail="Cliente nao identificado.")
+    if not customer and table.get("customer_id"):
+        customer = next(
+            (item for item in DATASTORE["customers"][TENANT_ID] if item["id"] == table.get("customer_id")),
+            None,
+        )
 
     item_payloads = [item.model_dump() for item in payload.items]
     lines, total = build_order_lines(TENANT_ID, item_payloads)
-    discount = round(total * 0.05, 2) if customer["loyalty_opt_in"] else 0
+    loyalty_enabled = bool(customer and customer.get("loyalty_opt_in"))
+    discount = round(total * 0.05, 2) if loyalty_enabled else 0
     # Fluxo publico do cliente deve priorizar continuidade operacional.
     # Em caso de conflito de estoque, registra alerta mas nao bloqueia o envio para cozinha.
     alerts = subtract_inventory_for_order(TENANT_ID, item_payloads, True)
@@ -88,7 +92,7 @@ def public_create_order(payload: PublicOrderCreate):
         "id": f"ord_{len(DATASTORE['orders'][TENANT_ID]) + 1}",
         "tenant_id": TENANT_ID,
         "table_id": payload.table_id,
-        "customer_id": payload.customer_id,
+        "customer_id": customer["id"] if customer else payload.customer_id,
         "items": lines,
         "subtotal": total,
         "discount": discount,
@@ -101,7 +105,8 @@ def public_create_order(payload: PublicOrderCreate):
     }
     DATASTORE["orders"][TENANT_ID].append(order)
     table["status"] = "occupied"
-    table["customer_id"] = payload.customer_id
+    if customer:
+        table["customer_id"] = customer["id"]
 
     add_event(TENANT_ID, "customer_qr_order_created", {"order_id": order["id"], "table_id": payload.table_id})
     add_event(
@@ -125,16 +130,19 @@ def public_waiter_call(payload: WaiterCallCreate):
         (item for item in DATASTORE["customers"][TENANT_ID] if item["id"] == payload.customer_id),
         None,
     )
-    if not customer:
-        raise HTTPException(status_code=404, detail="Cliente nao identificado.")
+    if not customer and table.get("customer_id"):
+        customer = next(
+            (item for item in DATASTORE["customers"][TENANT_ID] if item["id"] == table.get("customer_id")),
+            None,
+        )
 
     event = add_event(
         TENANT_ID,
         "waiter_call_requested",
         {
             "table_id": payload.table_id,
-            "customer_id": payload.customer_id,
-            "customer_name": customer["name"],
+            "customer_id": customer["id"] if customer else payload.customer_id,
+            "customer_name": customer["name"] if customer else "Cliente",
             "reason": payload.reason,
         },
     )

@@ -24,6 +24,8 @@ def subtract_inventory_for_order(tenant_id: str, items: list[dict], ignore_stock
     shortages = []
 
     for order_item in items:
+        if order_item.get("custom_name") and order_item.get("custom_unit_price"):
+            continue
         menu_item = get_menu_item(tenant_id, order_item["menu_item_id"])
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Item {order_item['menu_item_id']} nao encontrado.")
@@ -88,6 +90,22 @@ def build_order_lines(tenant_id: str, items: list[dict]):
     lines = []
     total = 0.0
     for order_item in items:
+        if order_item.get("custom_name") and order_item.get("custom_unit_price"):
+            subtotal = float(order_item["custom_unit_price"]) * order_item["quantity"]
+            total += subtotal
+            lines.append(
+                {
+                    "line_id": f"line_{uuid4().hex[:10]}",
+                    "menu_item_id": order_item["menu_item_id"],
+                    "name": order_item["custom_name"],
+                    "quantity": order_item["quantity"],
+                    "notes": order_item.get("notes"),
+                    "unit_price": round(float(order_item["custom_unit_price"]), 2),
+                    "subtotal": round(subtotal, 2),
+                    "is_custom": True,
+                }
+            )
+            continue
         menu_item = get_menu_item(tenant_id, order_item["menu_item_id"])
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Item {order_item['menu_item_id']} nao encontrado.")
