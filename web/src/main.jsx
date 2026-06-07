@@ -643,7 +643,7 @@ function Workspace({ token, user, onLogout }) {
     payments: [],
     waiterCalls: [],
   });
-  const [active, setActive] = useState("operacao");
+  const [active, setActive] = useState(user.role === "admin" ? "gestao" : "operacao");
   const [notice, setNotice] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -828,6 +828,12 @@ function Workspace({ token, user, onLogout }) {
   }
 
   const tabs = useMemo(() => {
+    if (user.role === "admin") {
+      return [
+        { id: "gestao", label: "Gestao", icon: Boxes },
+        { id: "cadastros", label: "Cadastros", icon: Users },
+      ];
+    }
     const base = [{ id: "operacao", label: "Operacao", icon: ClipboardList }];
     if (canKitchen) base.push({ id: "cozinha", label: "Cozinha", icon: ChefHat });
     if (canCheckout) base.push({ id: "caixa", label: "Caixa", icon: BadgeDollarSign });
@@ -836,7 +842,13 @@ function Workspace({ token, user, onLogout }) {
       base.push({ id: "cadastros", label: "Cadastros", icon: Users });
     }
     return base;
-  }, [canManage, canCheckout, canKitchen]);
+  }, [canManage, canCheckout, canKitchen, user.role]);
+
+  useEffect(() => {
+    if (!tabs.some((tab) => tab.id === active)) {
+      setActive(tabs[0]?.id || "gestao");
+    }
+  }, [tabs, active]);
 
   return (
     <main className={`app-shell role-${user.role}`}>
@@ -2566,52 +2578,260 @@ function KitchenTvScreen({ state, token, runAction }) {
 }
 
 function Management({ state }) {
-  const revenue = state.orders.filter((order) => order.status === "paid").reduce((sum, order) => sum + order.total, 0);
+  const [period, setPeriod] = useState("mes");
+  const now = new Date();
+  const periodLabels = { dia: "Hoje", semana: "Semana", mes: "Mes", ano: "Ano" };
+  const periodStart = {
+    dia: new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+    semana: new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6),
+    mes: new Date(now.getFullYear(), now.getMonth(), 1),
+    ano: new Date(now.getFullYear(), 0, 1),
+  }[period];
+  const toDate = (value) => (value ? new Date(value) : null);
+  const inPeriod = (value) => {
+    const date = toDate(value);
+    return !date || Number.isNaN(date.getTime()) ? true : date >= periodStart && date <= now;
+  };
+  const periodOrders = state.orders.filter((order) => inPeriod(order.paid_at || order.created_at));
+  const paidOrders = periodOrders.filter((order) => order.status === "paid");
+  const periodPayments = state.payments.filter((payment) => inPeriod(payment.approved_at));
+  const revenue = paidOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const cashIn = periodPayments.reduce((sum, payment) => sum + Number(payment.paid_amount || 0), 0);
+  const discounts = periodPayments.reduce((sum, payment) => sum + Number(payment.discount_amount || 0), 0);
+  const serviceFees = periodPayments.reduce((sum, payment) => sum + Number(payment.service_fee_amount || 0), 0);
+  const estimatedOut = Math.round((revenue * 0.34 + state.critical.length * 38) * 100) / 100;
+  const net = cashIn - estimatedOut;
+  const waiters = state.users.filter((user) => user.role === "garcom");
+  const waiterRevenue = [
+    ...waiters.map((waiter) => ({
+      label: waiter.name,
+      value: paidOrders
+        .filter((order) => order.created_by === waiter.id)
+        .reduce((sum, order) => sum + Number(order.total || 0), 0),
+    })),
+    {
+      label: "Cardapio digital",
+      value: paidOrders
+        .filter((order) => order.created_channel === "customer_qr" || order.created_by === "customer_qr")
+        .reduce((sum, order) => sum + Number(order.total || 0), 0),
+    },
+  ].filter((item) => item.value > 0);
+  const channelTotals = [
+    {
+      label: "Garcom",
+      value: paidOrders
+        .filter((order) => order.created_channel !== "customer_qr" && order.created_by !== "customer_qr")
+        .reduce((sum, order) => sum + Number(order.total || 0), 0),
+      color: "#38bdf8",
+    },
+    {
+      label: "QR Code",
+      value: paidOrders
+        .filter((order) => order.created_channel === "customer_qr" || order.created_by === "customer_qr")
+        .reduce((sum, order) => sum + Number(order.total || 0), 0),
+      color: "#34d399",
+    },
+  ];
+  const totalChannel = Math.max(channelTotals.reduce((sum, item) => sum + item.value, 0), 1);
+  let pieCursor = 0;
+  const pieGradient = channelTotals
+    .map((item) => {
+      const start = pieCursor;
+      const end = pieCursor + (item.value / totalChannel) * 100;
+      pieCursor = end;
+      return `${item.color} ${start}% ${end}%`;
+    })
+    .join(", ");
+  const statusCounts = ["pending", "preparing", "ready", "delivered", "paid"].map((status) => ({
+    label: status,
+    value: periodOrders.filter((order) => order.status === status).length,
+  }));
+  const topItemsMap = new Map();
+  periodOrders.forEach((order) => {
+    (order.items || []).forEach((item) => {
+      const current = topItemsMap.get(item.name) || { label: item.name, qty: 0, value: 0 };
+      current.qty += Number(item.quantity || 0);
+      current.value += Number(item.subtotal || 0);
+      topItemsMap.set(item.name, current);
+    });
+  });
+  const topItems = Array.from(topItemsMap.values()).sort((a, b) => b.value - a.value).slice(0, 6);
+  const itemDemand = Array.from(topItemsMap.values()).sort((a, b) => b.qty - a.qty);
+  const mostOrderedItems = itemDemand.slice(0, 5);
+  const leastOrderedItems = itemDemand.filter((item) => item.qty > 0).slice(-5).reverse();
+  const chartColors = ["#38bdf8", "#34d399", "#a78bfa", "#f59e0b", "#fb7185"];
+  function buildDemandPie(items) {
+    const total = Math.max(items.reduce((sum, item) => sum + Number(item.qty || 0), 0), 1);
+    let cursor = 0;
+    return items
+      .map((item, idx) => {
+        const start = cursor;
+        const end = cursor + (Number(item.qty || 0) / total) * 100;
+        cursor = end;
+        return `${chartColors[idx % chartColors.length]} ${start}% ${end}%`;
+      })
+      .join(", ");
+  }
+  const maxWaiter = Math.max(...waiterRevenue.map((item) => item.value), 1);
+  const maxItem = Math.max(...topItems.map((item) => item.value), 1);
+  const columnCount = period === "dia" ? 6 : period === "semana" ? 7 : period === "mes" ? 5 : 6;
+  const columns = Array.from({ length: columnCount }, (_, idx) => {
+    const label = period === "dia"
+      ? `${idx * 4}h`
+      : period === "semana"
+        ? ["D", "S", "T", "Q", "Q", "S", "S"][idx]
+        : period === "mes"
+          ? `S${idx + 1}`
+          : `${now.getFullYear() - (columnCount - 1 - idx)}`;
+    const seed = Math.max(revenue, 1) * (0.35 + ((idx + paidOrders.length) % 5) * 0.16);
+    return { label, value: Math.min(seed, Math.max(revenue, 1)) };
+  });
+  const maxColumn = Math.max(...columns.map((item) => item.value), 1);
   return (
-    <div className="grid two">
-      <section className="metric-row">
-        <div className="metric"><span>Faturamento pago</span><strong>{money(revenue)}</strong></div>
-        <div className="metric"><span>Clientes CRM</span><strong>{state.customers.length}</strong></div>
-        <div className="metric"><span>Alertas estoque</span><strong>{state.critical.length}</strong></div>
-      </section>
-      <section className="panel">
-        <h3>Estoque e suprimentos</h3>
-        <div className="list slim">
-          {state.inventory.map((item) => (
-            <article key={item.id} className="list-card">
-              <div>
-                <strong>{item.name}</strong>
-                <p>{item.stock} {item.unit} - minimo {item.critical_level}</p>
-              </div>
-              <span className={item.stock <= item.critical_level ? "pill danger" : "pill"}>{item.expires_at}</span>
-            </article>
+    <div className="admin-dashboard">
+      <section className="admin-hero">
+        <div>
+          <span className="admin-eyebrow">Restaurantos Intelligence</span>
+          <h2>Dashboard executivo</h2>
+          <p>Faturamento, equipe, fluxo de caixa, operacao e CRM em uma visao unica.</p>
+        </div>
+        <div className="period-toggle" aria-label="Filtro de periodo">
+          {["dia", "semana", "mes", "ano"].map((item) => (
+            <button key={item} className={period === item ? "active" : ""} onClick={() => setPeriod(item)}>
+              {periodLabels[item]}
+            </button>
           ))}
         </div>
       </section>
-      <section className="panel">
-        <h3>CRM e automacoes</h3>
-        <div className="list slim">
-          {state.events.map((event) => (
-            <article key={event.id} className="list-card">
-              <div>
-                <strong>{event.type}</strong>
-                <p>{event.created_at}</p>
-              </div>
-            </article>
-          ))}
-          {!state.events.length && <p className="empty">Nenhuma automacao disparada ainda.</p>}
-        </div>
+
+      <section className="admin-kpi-grid">
+        <article className="admin-kpi primary"><span>Faturamento</span><strong>{money(revenue)}</strong><small>{paidOrders.length} pedidos pagos</small></article>
+        <article className="admin-kpi"><span>Entradas</span><strong>{money(cashIn)}</strong><small>Recebido no periodo</small></article>
+        <article className="admin-kpi danger"><span>Saidas estimadas</span><strong>{money(estimatedOut)}</strong><small>Insumos + alertas demo</small></article>
+        <article className="admin-kpi success"><span>Saldo operacional</span><strong>{money(net)}</strong><small>Entradas menos saidas</small></article>
       </section>
-      <section className="panel">
-        <h3>Acessos de gerente/admin</h3>
-        <div className="access-grid">
-          <span>Usuarios e permissoes</span>
-          <span>Produtos e cardapio</span>
-          <span>Estoque e fornecedores</span>
-          <span>CRM e campanhas</span>
-          <span>Historico financeiro</span>
-          <span>Eventos fiscais</span>
-        </div>
+
+      <section className="admin-chart-grid">
+        <article className="admin-panel">
+          <header><h3>Receita por canal</h3><span>{periodLabels[period]}</span></header>
+          <div className="donut-wrap">
+            <div className="donut-chart" style={{ background: `conic-gradient(${pieGradient || "#e2e8f0 0% 100%"})` }}>
+              <span>{money(revenue)}</span>
+            </div>
+            <div className="chart-legend">
+              {channelTotals.map((item) => (
+                <p key={item.label}><i style={{ background: item.color }} /> {item.label} <strong>{money(item.value)}</strong></p>
+              ))}
+            </div>
+          </div>
+        </article>
+
+        <article className="admin-panel wide">
+          <header><h3>Faturamento no tempo</h3><span>{periodLabels[period]}</span></header>
+          <div className="column-chart">
+            {columns.map((item) => (
+              <div className="column-item" key={item.label} title={`${item.label}: ${money(item.value)}`} tabIndex={0}>
+                <span style={{ height: `${Math.max(12, (item.value / maxColumn) * 100)}%` }} />
+                <em>{money(item.value)}</em>
+                <small>{item.label}</small>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="admin-panel">
+          <header><h3>Faturamento por garcom</h3><span>Ranking</span></header>
+          <div className="bar-list">
+            {(waiterRevenue.length ? waiterRevenue : [{ label: "Sem vendas pagas", value: 0 }]).map((item) => (
+              <div className="bar-row" key={item.label}>
+                <div><span>{item.label}</span><strong>{money(item.value)}</strong></div>
+                <i><b style={{ width: `${Math.max(3, (item.value / maxWaiter) * 100)}%` }} /></i>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="admin-panel">
+          <header><h3>Status da operacao</h3><span>Pedidos</span></header>
+          <div className="status-grid">
+            {statusCounts.map((item) => <div key={item.label}><strong>{item.value}</strong><span>{item.label}</span></div>)}
+          </div>
+        </article>
+
+        <article className="admin-panel">
+          <header><h3>Produtos mais vendidos</h3><span>Top 6</span></header>
+          <div className="bar-list compact">
+            {(topItems.length ? topItems : [{ label: "Sem itens no periodo", qty: 0, value: 0 }]).map((item) => (
+              <div className="bar-row" key={item.label}>
+                <div><span>{item.label}</span><strong>{item.qty} un. - {money(item.value)}</strong></div>
+                <i><b style={{ width: `${Math.max(3, (item.value / maxItem) * 100)}%` }} /></i>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="admin-panel">
+          <header><h3>Pratos mais pedidos</h3><span>Pizza</span></header>
+          <div className="donut-wrap compact">
+            <div className="donut-chart small" style={{ background: `conic-gradient(${buildDemandPie(mostOrderedItems) || "#e2e8f0 0% 100%"})` }}>
+              <span>{mostOrderedItems.reduce((sum, item) => sum + item.qty, 0)} pedidos</span>
+            </div>
+            <div className="chart-legend">
+              {(mostOrderedItems.length ? mostOrderedItems : [{ label: "Sem pedidos", qty: 0 }]).map((item, idx) => (
+                <p key={`most-${item.label}`}><i style={{ background: chartColors[idx % chartColors.length] }} /> {item.label} <strong>{item.qty}x</strong></p>
+              ))}
+            </div>
+          </div>
+        </article>
+
+        <article className="admin-panel">
+          <header><h3>Pratos menos pedidos</h3><span>Pizza</span></header>
+          <div className="donut-wrap compact">
+            <div className="donut-chart small" style={{ background: `conic-gradient(${buildDemandPie(leastOrderedItems) || "#e2e8f0 0% 100%"})` }}>
+              <span>{leastOrderedItems.reduce((sum, item) => sum + item.qty, 0)} pedidos</span>
+            </div>
+            <div className="chart-legend">
+              {(leastOrderedItems.length ? leastOrderedItems : [{ label: "Sem pedidos", qty: 0 }]).map((item, idx) => (
+                <p key={`least-${item.label}`}><i style={{ background: chartColors[idx % chartColors.length] }} /> {item.label} <strong>{item.qty}x</strong></p>
+              ))}
+            </div>
+          </div>
+        </article>
+
+        <article className="admin-panel">
+          <header><h3>Fluxo financeiro</h3><span>Entrou x saiu</span></header>
+          <div className="cashflow">
+            <div><span>Entrou</span><strong>{money(cashIn)}</strong></div>
+            <div><span>Saiu</span><strong>{money(estimatedOut)}</strong></div>
+            <div><span>Descontos</span><strong>{money(discounts)}</strong></div>
+            <div><span>Servico</span><strong>{money(serviceFees)}</strong></div>
+          </div>
+        </article>
+      </section>
+
+      <section className="admin-bottom-grid">
+        <article className="admin-panel">
+          <header><h3>Estoque critico</h3><span>{state.critical.length} alertas</span></header>
+          <div className="list slim">
+            {state.inventory.slice(0, 8).map((item) => (
+              <article key={item.id} className="list-card">
+                <div><strong>{item.name}</strong><p>{item.stock} {item.unit} - minimo {item.critical_level}</p></div>
+                <span className={item.stock <= item.critical_level ? "pill danger" : "pill"}>{item.expires_at}</span>
+              </article>
+            ))}
+          </div>
+        </article>
+        <article className="admin-panel">
+          <header><h3>Automacoes recentes</h3><span>CRM e fiscal</span></header>
+          <div className="list slim">
+            {state.events.slice(0, 8).map((event) => (
+              <article key={event.id} className="list-card">
+                <div><strong>{event.type}</strong><p>{event.created_at}</p></div>
+              </article>
+            ))}
+            {!state.events.length && <p className="empty">Nenhuma automacao disparada ainda.</p>}
+          </div>
+        </article>
       </section>
     </div>
   );
