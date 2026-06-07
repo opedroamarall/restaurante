@@ -1161,6 +1161,13 @@ select {
   animation: tableCallPulse 0.95s ease-in-out infinite;
 }
 
+.table-round.is-ready {
+  background: #fef3c7;
+  border-color: #fbbf24;
+  color: #92400e;
+  animation: tableReadyPulse 0.95s ease-in-out infinite;
+}
+
 @keyframes tableCallPulse {
   0% {
     box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45);
@@ -1172,6 +1179,21 @@ select {
   }
   100% {
     box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes tableReadyPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.48);
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 0 9px rgba(251, 191, 36, 0.08);
+    filter: brightness(1.08);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
     filter: brightness(1);
   }
 }
@@ -1551,17 +1573,181 @@ select {
   font-size: 13px;
 }
 
+/* Polimento visual da area da equipe em mobile/tablet */
+.app-shell.role-garcom {
+  background:
+    radial-gradient(circle at 20% -10%, rgba(20, 184, 166, 0.16), transparent 32%),
+    linear-gradient(180deg, #eaf2f6 0%, #f7fafc 42%, #eef3f7 100%);
+}
+
+.app-shell.role-garcom .sidebar {
+  display: grid;
+  grid-template-columns: 1fr;
+  justify-content: initial;
+  padding: 16px;
+  border: 0;
+  border-radius: 0 0 22px 22px;
+  background:
+    linear-gradient(135deg, rgba(20, 184, 166, 0.16), transparent 42%),
+    linear-gradient(180deg, #121c2e 0%, #19243a 100%);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.2);
+}
+
+.app-shell.role-garcom .sidebar > div:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+
+.app-shell.role-garcom .sidebar-title {
+  gap: 9px;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.app-shell.role-garcom .sidebar-title svg {
+  flex: 0 0 auto;
+  padding: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.36);
+  box-sizing: content-box;
+}
+
+.app-shell.role-garcom .sidebar p {
+  margin: 7px 0 0 42px;
+  color: #a7b7cc;
+  font-size: 12px;
+}
+
+.app-shell.role-garcom .sidebar-alert-box {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  margin: 0;
+}
+
+.app-shell.role-garcom .waiter-alert-emoji-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-color: rgba(148, 163, 184, 0.38);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.role-garcom .waiter-alert-emoji-btn.is-active {
+  border-color: #fb7185;
+  background: rgba(251, 113, 133, 0.16);
+  box-shadow: 0 0 0 4px rgba(251, 113, 133, 0.12);
+}
+
+.app-shell.role-garcom .sidebar nav {
+  margin-top: 6px;
+  padding: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.36);
+  overflow: visible;
+}
+
+.app-shell.role-garcom .sidebar nav button {
+  min-height: 42px;
+  border: 0;
+  border-radius: 11px;
+  color: #d7e0ed;
+  background: transparent;
+}
+
+.app-shell.role-garcom .sidebar nav button.active {
+  color: #ffffff;
+  background: linear-gradient(135deg, #0f766e, #14b8a6);
+  box-shadow: 0 10px 22px rgba(20, 184, 166, 0.22);
+}
+
+.app-shell.role-garcom .sidebar .ghost {
+  min-height: 42px;
+  justify-content: center;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 14px;
+  color: #d7e0ed;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.app-shell.role-garcom .content {
+  padding: 14px 12px 24px;
+}
+
+.app-shell.role-garcom .topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.08);
+}
+
+.app-shell.role-garcom .topbar > div:first-child {
+  min-width: 0;
+}
+
+.app-shell.role-garcom .topbar h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.app-shell.role-garcom .permission-strip {
+  grid-column: 1 / -1;
+}
+
+.app-shell.role-garcom .topbar-actions {
+  grid-column: 2;
+  grid-row: 1;
+  width: auto;
+}
+
+.app-shell.role-garcom .topbar button.secondary {
+  width: auto;
+  min-width: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+}
+
+@media (max-width: 520px) {
+  .app-shell.role-garcom .topbar {
+    grid-template-columns: 1fr;
+  }
+
+  .app-shell.role-garcom .topbar-actions {
+    grid-column: 1;
+    grid-row: auto;
+    width: 100%;
+  }
+
+  .app-shell.role-garcom .topbar button.secondary {
+    width: 100%;
+  }
+}
+
 .split-payers-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
   padding-bottom: 2px;
+  min-width: 0;
 }
 
 .split-payers-wrap {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
 }
 
 .split-add-btn {
@@ -1592,6 +1778,7 @@ select {
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .split-payer-btn small {
@@ -1745,6 +1932,105 @@ select {
   margin: 0;
   color: #334155;
   font-size: 13px;
+}
+
+.waiter-kds-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.waiter-kds-column {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.waiter-kds-column > header {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #dce3ec;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.waiter-kds-column > header span {
+  color: #334155;
+  font-size: 11px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.waiter-kds-column > header strong {
+  color: #0f172a;
+  font-size: 18px;
+}
+
+.waiter-kds-column.pending > header {
+  border-color: #fed7aa;
+  background: #fff7ed;
+}
+
+.waiter-kds-column.preparing > header {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+}
+
+.waiter-kds-column.ready > header {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.waiter-kds-list {
+  display: grid;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.waiter-kds-card {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #dce3ec;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.waiter-kds-card > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.waiter-kds-card strong {
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.waiter-kds-card span {
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.waiter-kds-card p {
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.waiter-kds-card button {
+  width: 100%;
 }
 
 .kitchen-tv {
@@ -2065,6 +2351,10 @@ select {
   overflow: auto;
 }
 
+.payment-modal-panel {
+  overflow-x: hidden;
+}
+
 .comanda-modal-header {
   display: flex;
   align-items: center;
@@ -2363,5 +2653,493 @@ select {
 
   .customer-cart-sticky-actions {
     grid-template-columns: 1fr;
+  }
+}
+
+.app-shell.role-garcom .sidebar {
+  display: grid !important;
+  justify-content: initial !important;
+  padding: 16px !important;
+  border: 0 !important;
+  border-radius: 0 0 22px 22px !important;
+  background:
+    linear-gradient(135deg, rgba(20, 184, 166, 0.16), transparent 42%),
+    linear-gradient(180deg, #121c2e 0%, #19243a 100%) !important;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.2) !important;
+}
+
+.app-shell.role-garcom .sidebar > div:first-child {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  align-items: start !important;
+  gap: 10px !important;
+}
+
+.app-shell.role-garcom .sidebar-alert-box {
+  grid-column: 2 !important;
+  grid-row: 1 / span 2 !important;
+  margin: 0 !important;
+}
+
+.app-shell.role-garcom .sidebar nav {
+  margin-top: 6px !important;
+  padding: 4px !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  border-radius: 14px !important;
+  background: rgba(15, 23, 42, 0.36) !important;
+  overflow: visible !important;
+}
+
+.app-shell.role-garcom .sidebar nav button {
+  min-height: 42px !important;
+  border: 0 !important;
+  border-radius: 11px !important;
+}
+
+.app-shell.role-garcom .sidebar .ghost {
+  min-height: 42px !important;
+  border: 1px solid rgba(148, 163, 184, 0.16) !important;
+  border-radius: 14px !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+}
+
+.app-shell.role-garcom .topbar {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  padding: 14px !important;
+  border-radius: 16px !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Restaurantos: visual tech/mobile para a equipe */
+.app-shell.role-garcom {
+  background:
+    radial-gradient(circle at 18% 0%, rgba(56, 189, 248, 0.2), transparent 30%),
+    radial-gradient(circle at 88% 14%, rgba(217, 70, 239, 0.12), transparent 28%),
+    linear-gradient(180deg, #eaf7fb 0%, #f8fbff 48%, #eef4f8 100%) !important;
+  grid-template-rows: 199px auto !important;
+  align-content: start !important;
+}
+
+.app-shell.role-garcom .sidebar {
+  width: min(100%, 760px) !important;
+  min-height: 0 !important;
+  gap: 14px !important;
+  padding: 18px !important;
+  border: 1px solid rgba(125, 211, 252, 0.14) !important;
+  border-radius: 0 0 24px 24px !important;
+  color: #e6f7ff !important;
+  background:
+    linear-gradient(135deg, rgba(6, 182, 212, 0.24), transparent 34%),
+    linear-gradient(225deg, rgba(168, 85, 247, 0.16), transparent 38%),
+    #101827 !important;
+  box-shadow: 0 22px 54px rgba(10, 20, 38, 0.28) !important;
+}
+
+.app-shell.role-garcom .sidebar-title {
+  min-height: 42px !important;
+  color: #f8fdff !important;
+  font-size: 17px !important;
+  letter-spacing: 0 !important;
+}
+
+.app-shell.role-garcom .sidebar-title svg {
+  color: #a7f3d0 !important;
+  border-color: rgba(125, 211, 252, 0.24) !important;
+  background: rgba(8, 13, 25, 0.54) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.app-shell.role-garcom .sidebar p {
+  margin: 2px 0 0 44px !important;
+  color: #9ed8ea !important;
+  font-size: 12px !important;
+}
+
+.app-shell.role-garcom .waiter-alert-emoji-btn {
+  width: 42px !important;
+  height: 42px !important;
+  border-color: rgba(125, 211, 252, 0.28) !important;
+  background: rgba(8, 13, 25, 0.5) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 24px rgba(0, 0, 0, 0.18) !important;
+}
+
+.app-shell.role-garcom .waiter-alert-emoji-btn.is-active {
+  color: #fef3c7 !important;
+  border-color: #f59e0b !important;
+  background: rgba(245, 158, 11, 0.18) !important;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.14), 0 12px 28px rgba(0, 0, 0, 0.2) !important;
+}
+
+.app-shell.role-garcom .sidebar nav {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+  margin-top: 10px !important;
+  padding: 6px !important;
+  border-color: rgba(125, 211, 252, 0.18) !important;
+  border-radius: 18px !important;
+  background: rgba(8, 13, 25, 0.38) !important;
+}
+
+.app-shell.role-garcom .sidebar nav button {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 54px !important;
+  min-height: 54px !important;
+  justify-content: center !important;
+  padding: 0 10px !important;
+  border-radius: 14px !important;
+  color: #b9d7e4 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: transform 150ms ease, background 150ms ease, color 150ms ease, box-shadow 150ms ease !important;
+}
+
+.app-shell.role-garcom .sidebar nav button.active {
+  color: #06121f !important;
+  background: linear-gradient(135deg, #7dd3fc 0%, #34d399 100%) !important;
+  box-shadow: 0 14px 30px rgba(52, 211, 153, 0.2) !important;
+}
+
+.app-shell.role-garcom .sidebar nav button:active {
+  transform: scale(0.98);
+}
+
+.app-shell.role-garcom .nav-tab-content,
+.app-shell.role-garcom .nav-tab-left {
+  justify-content: center !important;
+}
+
+.app-shell.role-garcom .sidebar .ghost {
+  height: 46px !important;
+  min-height: 46px !important;
+  color: #e6f7ff !important;
+  border-color: rgba(125, 211, 252, 0.16) !important;
+  border-radius: 16px !important;
+  background: rgba(8, 13, 25, 0.34) !important;
+}
+
+.app-shell.role-garcom .topbar {
+  border: 1px solid rgba(125, 211, 252, 0.24) !important;
+  border-radius: 18px !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(244, 251, 255, 0.94)) !important;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.09) !important;
+}
+
+.app-shell.role-garcom .topbar h2 {
+  color: #0f172a !important;
+}
+
+.app-shell.role-garcom .permission-strip .pill {
+  color: #075985 !important;
+  border-color: rgba(14, 165, 233, 0.22) !important;
+  background: rgba(224, 242, 254, 0.9) !important;
+}
+
+@keyframes restaurantos-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes restaurantos-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(125, 211, 252, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(125, 211, 252, 0);
+  }
+}
+
+.app-shell.role-garcom .sidebar {
+  gap: 10px !important;
+  padding: 10px 16px !important;
+  border-radius: 0 0 18px 18px !important;
+}
+
+.app-shell.role-garcom .sidebar-title {
+  min-height: 34px !important;
+}
+
+.app-shell.role-garcom .sidebar-title svg {
+  padding: 5px !important;
+}
+
+.app-shell.role-garcom .sidebar p {
+  margin-top: 0 !important;
+}
+
+.app-shell.role-garcom .waiter-alert-emoji-btn {
+  width: 36px !important;
+  height: 36px !important;
+}
+
+.app-shell.role-garcom .sidebar nav {
+  margin-top: 4px !important;
+  padding: 5px !important;
+  border-radius: 15px !important;
+  width: min(100%, 430px) !important;
+  justify-self: center !important;
+  align-self: center !important;
+}
+
+.app-shell.role-garcom .sidebar nav button {
+  height: 38px !important;
+  min-height: 38px !important;
+  border-radius: 12px !important;
+}
+
+.app-shell.role-garcom .sidebar .ghost.header-refresh-btn {
+  height: 40px !important;
+  min-height: 40px !important;
+  color: #dff7ff !important;
+  border-color: rgba(125, 211, 252, 0.22) !important;
+  background: rgba(8, 13, 25, 0.44) !important;
+}
+
+.app-shell.role-garcom .header-refresh-btn.is-refreshing {
+  color: #06121f !important;
+  background: linear-gradient(135deg, #7dd3fc, #a7f3d0) !important;
+  animation: restaurantos-pulse 900ms ease-in-out infinite;
+}
+
+.app-shell.role-garcom .header-refresh-btn.is-refreshing svg {
+  animation: restaurantos-spin 650ms linear infinite;
+}
+
+.app-shell.role-garcom .content {
+  width: min(100%, 760px);
+}
+
+.app-shell.role-garcom .topbar {
+  min-height: 82px !important;
+}
+
+.profile-logout-btn {
+  justify-self: end;
+  align-self: start;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+}
+
+.app-shell.role-garcom .profile-logout-btn {
+  grid-column: 2;
+  grid-row: 1;
+  width: auto !important;
+  min-width: 76px !important;
+  color: #475569 !important;
+  background: #edf4fb !important;
+}
+
+.app-shell.role-garcom .profile-logout-btn:hover {
+  color: #b91c1c !important;
+  background: #fee2e2 !important;
+}
+
+@media (max-width: 520px) {
+  .app-shell.role-garcom .profile-logout-btn {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: stretch;
+    width: 100% !important;
+  }
+}
+
+.app-shell.role-garcom .sidebar {
+  height: 199px !important;
+  min-height: 199px !important;
+  max-height: 199px !important;
+  grid-template-rows: 62px 50px 40px !important;
+  align-content: start !important;
+  overflow: visible !important;
+}
+
+.app-shell.role-garcom .sidebar > div:first-child {
+  height: 62px !important;
+  max-height: 62px !important;
+  align-self: start !important;
+}
+
+.app-shell.role-garcom .sidebar nav {
+  height: 50px !important;
+  max-height: 50px !important;
+}
+
+.app-shell.role-garcom .sidebar .header-refresh-btn {
+  height: 40px !important;
+  max-height: 40px !important;
+  align-self: start !important;
+}
+
+.app-shell.role-garcom .kitchen-tv {
+  gap: 14px !important;
+  padding: 14px !important;
+  min-height: 426px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv h3 {
+  min-height: 24px !important;
+  margin: 0 !important;
+  font-size: 15px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-metrics div {
+  min-height: 92px !important;
+  align-content: center !important;
+  padding: 12px !important;
+  border: 1px dashed #d6e3ef !important;
+  border-radius: 8px !important;
+  background: #f8fbff !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-metrics span {
+  font-size: 11px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-metrics strong {
+  font-size: 28px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-column {
+  gap: 10px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-column > header,
+.app-shell.role-garcom .kitchen-tv-outgoing > header {
+  min-height: 20px !important;
+  font-size: 12px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-list {
+  gap: 10px !important;
+  max-height: none !important;
+  overflow: visible !important;
+  padding: 0 !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-card {
+  min-height: 114px !important;
+  gap: 10px !important;
+  padding: 12px !important;
+  border-radius: 8px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-head strong {
+  font-size: 18px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-items p {
+  font-size: 12px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-card button {
+  min-height: 40px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-outgoing {
+  gap: 10px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-outgoing-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+}
+
+.app-shell.role-garcom .kitchen-tv-chip {
+  min-height: 62px !important;
+  border-radius: 8px !important;
+}
+
+@media (max-width: 640px) {
+  .app-shell.role-garcom .kitchen-tv-metrics,
+  .app-shell.role-garcom .kitchen-tv-outgoing-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .app-shell.role-garcom .kitchen-tv-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .app-shell.role-garcom .kitchen-tv-metrics div {
+    min-height: 76px !important;
+    padding: 8px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-column {
+    gap: 6px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-column > header {
+    min-height: 34px !important;
+    padding: 6px !important;
+    align-items: center !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-column > header span {
+    font-size: 9px !important;
+    line-height: 1.1 !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-column > header strong {
+    font-size: 14px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-list {
+    gap: 6px !important;
+    max-height: 300px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-card {
+    gap: 5px !important;
+    padding: 7px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-card > div {
+    align-items: flex-start !important;
+    flex-direction: column !important;
+    gap: 2px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-card strong {
+    font-size: 10px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-card span {
+    font-size: 9px !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-card p {
+    font-size: 9px !important;
+    line-height: 1.25 !important;
+  }
+
+  .app-shell.role-garcom .waiter-kds-card button {
+    min-height: 30px !important;
+    font-size: 10px !important;
+    padding: 0 4px !important;
   }
 }

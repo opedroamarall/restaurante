@@ -592,7 +592,7 @@ function Login({ onLogin }) {
         <div className="brand-mark">
           <Utensils size={26} />
         </div>
-        <h1>RestoControl</h1>
+        <h1>Restaurantos</h1>
         <p>Operacao SaaS multi-perfil para restaurante demo.</p>
 
         <form onSubmit={submit} className="form-stack">
@@ -645,17 +645,36 @@ function Workspace({ token, user, onLogout }) {
   });
   const [active, setActive] = useState("operacao");
   const [notice, setNotice] = useState("");
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const canManage = ["admin", "gerente"].includes(user.role);
   const canReadInventory = ["admin", "gerente", "garcom"].includes(user.role);
   const canCheckout = ["admin", "gerente", "caixa"].includes(user.role);
   const canKitchen = ["admin", "gerente", "garcom"].includes(user.role);
-  const waiterAlertCount = user.role === "garcom" ? state.waiterCalls.length : 0;
+  const readyOrdersForWaiter = user.role === "garcom" ? state.orders.filter((order) => order.status === "ready") : [];
+  const waiterAlertCount = user.role === "garcom" ? state.waiterCalls.length + readyOrdersForWaiter.length : 0;
   const [isWaiterAlertsOpen, setIsWaiterAlertsOpen] = useState(false);
   const waiterCallsInitializedRef = useRef(false);
   const previousWaiterCallsRef = useRef([]);
+  const readyOrdersInitializedRef = useRef(false);
+  const previousReadyOrdersRef = useRef([]);
+  const noticeTimerRef = useRef(null);
 
-  async function load() {
+  function showNotice(message) {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    setNotice(message);
+    if (message) {
+      noticeTimerRef.current = setTimeout(() => {
+        setNotice("");
+        noticeTimerRef.current = null;
+      }, 4000);
+    }
+  }
+
+  async function load(silent = false) {
+    if (!silent) setIsRefreshing(true);
     try {
       const common = [
         api("/tenants/me", {}, token),
@@ -709,14 +728,21 @@ function Workspace({ token, user, onLogout }) {
         onLogout();
         return;
       }
-      setNotice(err?.message || "Falha ao carregar dados da operacao.");
+      showNotice(err?.message || "Falha ao carregar dados da operacao.");
+    } finally {
+      if (!silent) {
+        setTimeout(() => setIsRefreshing(false), 450);
+      }
     }
   }
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 3500);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => load(true), 3500);
+    return () => {
+      clearInterval(timer);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
   }, [token, user.role]);
 
   useEffect(() => {
@@ -733,7 +759,7 @@ function Workspace({ token, user, onLogout }) {
       if (currentCalls.length > 0) {
         const latestExisting = currentCalls[0];
         const tableNumber = latestExisting?.payload?.table_id?.replace("mesa_", "") || "?";
-        setNotice(`Solicitacao pendente: Mesa ${tableNumber} chamou o garcom.`);
+        showNotice(`Solicitacao pendente: Mesa ${tableNumber} chamou o garcom.`);
       }
       return;
     }
@@ -743,22 +769,42 @@ function Workspace({ token, user, onLogout }) {
     if (newCalls.length > 0) {
       const latest = newCalls[0];
       const tableNumber = latest?.payload?.table_id?.replace("mesa_", "") || "?";
-      setNotice(`Nova solicitacao: Mesa ${tableNumber} chamou o garcom.`);
+      showNotice(`Nova solicitacao: Mesa ${tableNumber} chamou o garcom.`);
       setIsWaiterAlertsOpen(true);
       setActive("operacao");
     }
     previousWaiterCallsRef.current = currentCalls;
   }, [state.waiterCalls, user.role]);
 
+  useEffect(() => {
+    if (user.role !== "garcom") return;
+
+    const readyOrders = (state.orders || []).filter((order) => order.status === "ready");
+    if (!readyOrdersInitializedRef.current) {
+      readyOrdersInitializedRef.current = true;
+      previousReadyOrdersRef.current = readyOrders;
+      return;
+    }
+
+    const previousIds = new Set((previousReadyOrdersRef.current || []).map((order) => order.id));
+    const newReadyOrders = readyOrders.filter((order) => !previousIds.has(order.id));
+    if (newReadyOrders.length > 0) {
+      const latest = newReadyOrders[0];
+      const tableNumber = latest?.table_id?.replace("mesa_", "") || "?";
+      showNotice(`Pedido da Mesa ${tableNumber} esta pronto para recolher e entregar.`);
+      setActive("operacao");
+    }
+    previousReadyOrdersRef.current = readyOrders;
+  }, [state.orders, user.role]);
+
   async function runAction(action, success) {
     try {
       await action();
-      setNotice(success);
+      showNotice(success);
       await load();
-      setTimeout(() => setNotice(""), 2500);
       return true;
     } catch (err) {
-      setNotice(err.message);
+      showNotice(err.message);
       return false;
     }
   }
@@ -771,6 +817,13 @@ function Workspace({ token, user, onLogout }) {
     return runAction(
       () => api(`/public/waiter-calls/${eventId}/ack`, { method: "POST" }, token),
       "Chamado da mesa marcado como atendido.",
+    );
+  }
+
+  function markReadyOrderDelivered(orderId) {
+    return runAction(
+      () => api(`/orders/${orderId}/status?status=delivered`, { method: "POST" }, token),
+      "Pedido marcado como entregue ao cliente.",
     );
   }
 
@@ -791,7 +844,7 @@ function Workspace({ token, user, onLogout }) {
         <div>
           <div className="sidebar-title">
             <Utensils size={22} />
-            <span>RestoControl</span>
+            <span>Restaurantos</span>
           </div>
           <p>{state.tenant?.name || "Carregando restaurante"}</p>
           {user.role === "garcom" && (
@@ -805,19 +858,33 @@ function Workspace({ token, user, onLogout }) {
               </button>
               {isWaiterAlertsOpen && (
                 <div className="waiter-alert-popover sidebar-alert-popover">
-                  <h4>Chamados pendentes</h4>
+                  <h4>Notificacoes da equipe</h4>
                   <div className="list">
                     {state.waiterCalls.map((call) => (
                       <article key={call.id} className="list-card">
                         <div>
                           <strong>Mesa {call.payload.table_id.replace("mesa_", "")}</strong>
+                          <p>Cliente chamou o garcom</p>
                         </div>
                         <button className="secondary" onClick={() => acknowledgeWaiterCall(call.id)}>
                           Atender
                         </button>
                       </article>
                     ))}
-                    {!state.waiterCalls.length && <p className="empty">Nenhum chamado pendente no momento.</p>}
+                    {readyOrdersForWaiter.map((order) => (
+                      <article key={`ready-alert-${order.id}`} className="list-card">
+                        <div>
+                          <strong>Mesa {order.table_id.replace("mesa_", "")}</strong>
+                          <p>Pedido pronto para entrega</p>
+                        </div>
+                        <button className="secondary" onClick={() => markReadyOrderDelivered(order.id)}>
+                          Entregue
+                        </button>
+                      </article>
+                    ))}
+                    {!state.waiterCalls.length && !readyOrdersForWaiter.length && (
+                      <p className="empty">Nenhuma notificacao pendente no momento.</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -843,8 +910,8 @@ function Workspace({ token, user, onLogout }) {
             );
           })}
         </nav>
-        <button className="ghost" onClick={onLogout}>
-          <LogOut size={17} /> Sair
+        <button className={`ghost header-refresh-btn ${isRefreshing ? "is-refreshing" : ""}`} onClick={() => load()}>
+          <RefreshCw size={17} /> {isRefreshing ? "Atualizando" : "Atualizar"}
         </button>
       </aside>
 
@@ -861,6 +928,10 @@ function Workspace({ token, user, onLogout }) {
             {canManage && <span className="pill">Gestao liberada</span>}
             {canCheckout && <span className="pill">Caixa liberado</span>}
           </div>
+          <button className="secondary profile-logout-btn" onClick={onLogout}>
+            <LogOut size={15} /> Sair
+          </button>
+          {user.role !== "garcom" && (
           <div className="topbar-actions">
             {user.role === "garcom" && (
               <div className="waiter-alert-box legacy-hidden">
@@ -870,10 +941,11 @@ function Workspace({ token, user, onLogout }) {
                 
               </div>
             )}
-            <button className="secondary" onClick={load}>
+            <button className="secondary" onClick={() => load()}>
               <RefreshCw size={16} /> Atualizar
             </button>
           </div>
+          )}
         </header>
 
         {notice && <div className="notice">{notice}</div>}
@@ -885,7 +957,7 @@ function Workspace({ token, user, onLogout }) {
             user={user}
             runAction={runAction}
             refresh={load}
-            notify={setNotice}
+            notify={showNotice}
           />
         )}
         {active === "cozinha" && <KitchenTvScreen state={state} token={token} runAction={runAction} />}
@@ -951,11 +1023,16 @@ function Operation({ state, token, runAction, refresh, notify }) {
     () => new Set((state.waiterCalls || []).map((call) => call?.payload?.table_id).filter(Boolean)),
     [state.waiterCalls],
   );
+  const readyOrderTableIds = useMemo(
+    () => new Set((state.orders || []).filter((order) => order.status === "ready").map((order) => order.table_id)),
+    [state.orders],
+  );
   function resolveTableStatus(table) {
     return openOrderTableIds.has(table.id) ? "occupied" : "available";
   }
   function getTableVisualClass(table) {
     if (pendingWaiterCallTableIds.has(table.id)) return "is-calling";
+    if (readyOrderTableIds.has(table.id)) return "is-ready";
     if (minimizedTables[table.id]) return "is-minimized";
     return resolveTableStatus(table) === "available" ? "available" : "busy";
   }
@@ -977,6 +1054,10 @@ function Operation({ state, token, runAction, refresh, notify }) {
   const splitPaidTotal = splitPayers.reduce((sum, payer) => sum + (payer.status === "paid" ? Number(payer.paidAmount || 0) : 0), 0);
   const splitRemainingTotal = Math.max(checkoutFinalTotal - splitPaidTotal, 0);
   const splitAllPaid = splitEnabled && splitPayers.length > 0 && splitRemainingTotal <= 0.009;
+  const reviewPaymentAmount = paymentMethod === "cash" ? parseCurrencyBRLInput(receivedAmount) : checkoutFinalTotal;
+  const reviewPaidTotal = splitEnabled ? splitPaidTotal : Math.min(reviewPaymentAmount, checkoutFinalTotal);
+  const reviewRemainingTotal = splitEnabled ? splitRemainingTotal : Math.max(checkoutFinalTotal - reviewPaidTotal, 0);
+  const reviewChangeTotal = !splitEnabled && paymentMethod === "cash" ? Math.max(reviewPaymentAmount - checkoutFinalTotal, 0) : 0;
   const hasSubtotalDiff = Math.abs(Number(selectedTableSubtotal || 0) - Number(selectedTableTotal || 0)) > 0.009;
   const draftTotal = draftItems.reduce((sum, item) => {
     const unitPrice = item.custom_unit_price
@@ -1380,11 +1461,17 @@ function Operation({ state, token, runAction, refresh, notify }) {
         setSplitInlineStatus("");
       }
       if (splitEnabled && paidPayerId) {
-        const updatedPayers = splitPayers.map((payer) =>
-          payer.id === paidPayerId
-            ? { ...payer, status: "paid", paidAmount }
-            : payer,
-        );
+        const remainingFromApi = Number(result?.remaining ?? 0);
+        const accountSettled = remainingFromApi <= 0.009;
+        const updatedPayers = splitPayers.map((payer) => {
+          if (payer.id === paidPayerId) {
+            return { ...payer, status: "paid", paidAmount };
+          }
+          if (accountSettled && payer.status !== "paid") {
+            return { ...payer, status: "paid", paidAmount: Number(payer.paidAmount || 0) };
+          }
+          return payer;
+        });
         setSplitPayers(updatedPayers);
         const paidPayerLabel = updatedPayers.find((payer) => payer.id === paidPayerId)?.label || "Pessoa";
         const paidSum = updatedPayers.reduce(
@@ -1396,15 +1483,14 @@ function Operation({ state, token, runAction, refresh, notify }) {
         const nextPendingCount = pending.length;
         const nextSelectedId = pending[0]?.id || null;
 
-        setSplitInlineStatus(`${paidPayerLabel} pagou ${money(paidAmount)}. Restante: ${money(Number(result?.remaining ?? nextRemaining))}.`);
+        setSplitInlineStatus(`${paidPayerLabel} pagou ${money(paidAmount)}. Restante: ${money(remainingFromApi || nextRemaining)}.`);
         setSelectedSplitPayerId(nextSelectedId);
         if (nextSelectedId) {
           const nextSuggested = nextPendingCount > 0 ? nextRemaining / nextPendingCount : nextRemaining;
           setSplitCustomAmount(formatCurrencyBRLNumber(nextSuggested > 0 ? nextSuggested : 0));
         } else {
           setSplitCustomAmount("");
-          const remainingFromApi = Number(result?.remaining ?? nextRemaining);
-          if (remainingFromApi <= 0.009) {
+          if (accountSettled) {
             setSplitInlineStatus("Todas as pessoas ja pagaram. Toque em finalizar.");
           }
         }
@@ -1446,14 +1532,33 @@ function Operation({ state, token, runAction, refresh, notify }) {
     return true;
   }
 
+  function openPaymentReview() {
+    if (!selectedTableOpenOrders.length || checkoutFinalTotal <= 0) {
+      notify("Nao ha comanda aberta nesta mesa.");
+      return false;
+    }
+    if (paymentMethod === "cash" && reviewPaymentAmount < checkoutFinalTotal) {
+      notify("Valor recebido menor que o total da conta.");
+      return false;
+    }
+    setPaymentReviewMode(true);
+    return true;
+  }
+
   async function handlePaymentPrimaryAction() {
+    if (paymentReviewMode) {
+      if (splitEnabled && splitAllPaid) {
+        return confirmSplitReview();
+      }
+      return closePaymentAtWaiter();
+    }
     if (splitEnabled && splitAllPaid && !paymentReviewMode) {
       setPaymentReviewMode(true);
       setSplitInlineStatus("Revise os pagamentos e finalize a conta.");
       return true;
     }
-    if (splitEnabled && splitAllPaid && paymentReviewMode) {
-      return confirmSplitReview();
+    if (!splitEnabled) {
+      return openPaymentReview();
     }
     return closePaymentAtWaiter();
   }
@@ -1523,6 +1628,8 @@ function Operation({ state, token, runAction, refresh, notify }) {
                 aria-label={
                   pendingWaiterCallTableIds.has(table.id)
                     ? "Mesa chamando garcom"
+                    : readyOrderTableIds.has(table.id)
+                      ? "Pedido pronto para entregar"
                     : minimizedTables[table.id]
                       ? "Comanda minimizada"
                     : resolveTableStatus(table) === "available"
@@ -1547,6 +1654,38 @@ function Operation({ state, token, runAction, refresh, notify }) {
           <div className="modal-panel table-action-modal" onClick={(event) => event.stopPropagation()}>
             <h4>Mesa {tableActionTarget.replace("mesa_", "")} ocupada</h4>
             <p>Escolha como deseja continuar.</p>
+            {state.waiterCalls.filter((call) => call?.payload?.table_id === tableActionTarget).map((call) => (
+              <button
+                key={`table-call-${call.id}`}
+                className="primary compact"
+                type="button"
+                onClick={async () => {
+                  const success = await runAction(
+                    () => api(`/public/waiter-calls/${call.id}/ack`, { method: "POST" }, token),
+                    "Chamado da mesa marcado como atendido.",
+                  );
+                  if (success) setTableActionTarget(null);
+                }}
+              >
+                Atender chamado
+              </button>
+            ))}
+            {state.orders.filter((order) => order.table_id === tableActionTarget && order.status === "ready").length > 0 && (
+              <button
+                className="primary compact"
+                type="button"
+                onClick={async () => {
+                  const readyOrders = state.orders.filter((order) => order.table_id === tableActionTarget && order.status === "ready");
+                  const success = await runAction(
+                    () => Promise.all(readyOrders.map((order) => api(`/orders/${order.id}/status?status=delivered`, { method: "POST" }, token))),
+                    "Pedido marcado como entregue ao cliente.",
+                  );
+                  if (success) setTableActionTarget(null);
+                }}
+              >
+                Marcar pedido entregue
+              </button>
+            )}
             <button
               className="primary compact"
               type="button"
@@ -1583,7 +1722,8 @@ function Operation({ state, token, runAction, refresh, notify }) {
               <button
                 type="button"
                 className="secondary compact comanda-collapse-btn"
-                onClick={() => setIsComandaCollapsed((prev) => !prev)}
+                onClick={() => setIsComandaOpen(false)}
+                aria-label="Fechar popup da comanda"
               >
                 <ChevronsDown size={15} />
               </button>
@@ -2071,7 +2211,7 @@ function Operation({ state, token, runAction, refresh, notify }) {
               <div className="waiter-payment-summary">
                 <strong>Resumo de pagamento</strong>
                 <div className="list slim">
-                  {splitPayers.map((payer) => (
+                  {splitEnabled ? splitPayers.map((payer) => (
                     <article className="list-card" key={`review-${payer.id}`}>
                       <div>
                         <strong>{payer.label}</strong>
@@ -2079,7 +2219,15 @@ function Operation({ state, token, runAction, refresh, notify }) {
                       </div>
                       <span>{money(Number(payer.paidAmount || 0))}</span>
                     </article>
-                  ))}
+                  )) : (
+                    <article className="list-card">
+                      <div>
+                        <strong>Pagamento unico</strong>
+                        <p>A confirmar</p>
+                      </div>
+                      <span>{money(checkoutFinalTotal)}</span>
+                    </article>
+                  )}
                 </div>
                 <div className="waiter-payment-total">
                   <span>Forma de pagamento</span>
@@ -2091,18 +2239,34 @@ function Operation({ state, token, runAction, refresh, notify }) {
                     <strong>{creditInstallments}x</strong>
                   </div>
                 )}
+                {!splitEnabled && paymentMethod === "cash" && (
+                  <div className="waiter-payment-total">
+                    <span>Valor recebido</span>
+                    <strong>{money(reviewPaymentAmount)}</strong>
+                  </div>
+                )}
+                {!splitEnabled && paymentMethod === "cash" && (
+                  <div className="waiter-payment-total">
+                    <span>Troco</span>
+                    <strong>{money(reviewChangeTotal)}</strong>
+                  </div>
+                )}
+                <div className="waiter-payment-total">
+                  <span>Valor da comanda</span>
+                  <strong>{money(checkoutFinalTotal)}</strong>
+                </div>
                 <div className="waiter-payment-total">
                   <span>Total pago</span>
-                  <strong>{money(splitPaidTotal)}</strong>
+                  <strong>{money(reviewPaidTotal)}</strong>
                 </div>
                 <div className="waiter-payment-total waiter-payment-final">
                   <span>Restante</span>
-                  <strong>{money(splitRemainingTotal)}</strong>
+                  <strong>{money(reviewRemainingTotal)}</strong>
                 </div>
               </div>
             )}
               <button className="primary" onClick={handlePaymentPrimaryAction}>
-                {splitEnabled ? (splitAllPaid ? (paymentReviewMode ? "Confirmar fechamento" : "Revisar") : "Receber") : "Finalizar pagamento"}
+                {paymentReviewMode ? "Confirmar fechamento" : (splitEnabled ? (splitAllPaid ? "Revisar" : "Receber") : "Revisar")}
               </button>
           </div>
         </div>
@@ -2112,26 +2276,41 @@ function Operation({ state, token, runAction, refresh, notify }) {
         <h3>
           <ChefHat size={18} /> Cozinha KDS
         </h3>
-        <div className="list">
-          {state.orders
-            .filter((order) => ["pending", "preparing"].includes(order.status))
-            .map((order) => (
-              <article key={order.id} className="list-card">
-                <div>
-                  <strong>{order.id} - {order.table_id}</strong>
-                  <p>
-                    {order.items
-                      .map((item) => `${item.quantity}x ${item.name}${item.notes ? ` (${item.notes})` : ""}`)
-                      .join(", ")}
-                  </p>
-                  <span>{order.status}</span>
+        <div className="waiter-kds-board">
+          {[
+            { status: "pending", title: "Enviado para cozinha", empty: "Nenhum pedido enviado.", action: "Preparar", next: "preparing" },
+            { status: "preparing", title: "Em preparo", empty: "Nenhum pedido em preparo.", action: "Pronto", next: "ready" },
+            { status: "ready", title: "Pronto para recolher", empty: "Nenhum pedido pronto.", action: "Entregue", next: "delivered" },
+          ].map((column) => {
+            const orders = state.orders.filter((order) => order.status === column.status);
+            return (
+              <section className={`waiter-kds-column ${column.status}`} key={column.status}>
+                <header>
+                  <span>{column.title}</span>
+                  <strong>{orders.length}</strong>
+                </header>
+                <div className="waiter-kds-list">
+                  {orders.map((order) => (
+                    <article key={order.id} className="waiter-kds-card">
+                      <div>
+                        <strong>{order.id}</strong>
+                        <span>Mesa {order.table_id.replace("mesa_", "")}</span>
+                      </div>
+                      <p>
+                        {order.items
+                          .map((item) => `${item.quantity}x ${item.name}${item.notes ? ` (${item.notes})` : ""}`)
+                          .join(", ")}
+                      </p>
+                      <button className="secondary" onClick={() => setStatus(order.id, column.next)}>
+                        {column.action}
+                      </button>
+                    </article>
+                  ))}
+                  {!orders.length && <p className="empty">{column.empty}</p>}
                 </div>
-                <button className="secondary" onClick={() => setStatus(order.id, order.status === "pending" ? "preparing" : "ready")}>
-                  {order.status === "pending" ? "Preparar" : "Pronto"}
-                </button>
-              </article>
-            ))}
-          {!state.orders.some((order) => ["pending", "preparing"].includes(order.status)) && <p className="empty">Nenhum pedido na fila.</p>}
+              </section>
+            );
+          })}
         </div>
       </section>
     </div>
