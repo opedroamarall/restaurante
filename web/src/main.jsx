@@ -6,14 +6,22 @@ import {
   ChefHat,
   ChevronsDown,
   ClipboardList,
+  Edit3,
+  Image as ImageIcon,
   LogOut,
+  MessageCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
+  Save,
   ShieldCheck,
   ShoppingBag,
+  Trash2,
   User,
   Users,
   Utensils,
+  X,
 } from "lucide-react";
 import { api } from "./api";
 import "./styles.css";
@@ -69,6 +77,16 @@ function parseCurrencyBRLInput(maskedValue = "") {
   return Number(normalized || 0);
 }
 
+function parseDecimalInput(value = "") {
+  if (typeof value === "number") return value;
+  const text = String(value).trim();
+  if (!text) return 0;
+  if (text.includes(",") && text.includes(".")) {
+    return Number(text.replace(/\./g, "").replace(",", "."));
+  }
+  return Number(text.replace(",", "."));
+}
+
 function buildInitials(text = "") {
   return String(text)
     .trim()
@@ -90,6 +108,39 @@ function matchesWordPrefix(name = "", query = "") {
   const q = normalizeText(query);
   if (!q) return true;
   return normalizeText(name).startsWith(q);
+}
+
+function getImageCrop(crop = {}) {
+  return {
+    x: Number(crop.x ?? 50),
+    y: Number(crop.y ?? 50),
+    zoom: Number(crop.zoom ?? 1),
+  };
+}
+
+function ProductPhoto({ src, alt, crop, className = "" }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <span className={`product-photo-frame product-photo-placeholder ${className}`} aria-label={`${alt || "Produto"} sem foto`}>
+        <span>🍽️</span>
+      </span>
+    );
+  }
+  const safeCrop = getImageCrop(crop);
+  return (
+    <span className={`product-photo-frame ${className}`}>
+      <img
+        src={src}
+        alt={alt}
+        style={{
+          objectPosition: `${safeCrop.x}% ${safeCrop.y}%`,
+          transform: `scale(${safeCrop.zoom})`,
+        }}
+        onError={() => setFailed(true)}
+      />
+    </span>
+  );
 }
 
 function App() {
@@ -426,15 +477,7 @@ function CustomerMenu() {
                   <div className="menu-list">
                     {group.items.map((item) => (
                       <article className="menu-item" key={item.id}>
-                        <img
-                          src={item.image_url || FALLBACK_MENU_IMAGE}
-                          alt={item.name}
-                          onError={(event) => {
-                            if (event.currentTarget.src !== FALLBACK_MENU_IMAGE) {
-                              event.currentTarget.src = FALLBACK_MENU_IMAGE;
-                            }
-                          }}
-                        />
+                        <ProductPhoto src={item.image_url} alt={item.name} crop={item.image_crop} className="menu-photo" />
                           <div className="menu-item-content">
                             <strong>{item.name}</strong>
                             <p>{item.description || "Prato preparado na casa com ingredientes frescos."}</p>
@@ -642,10 +685,12 @@ function Workspace({ token, user, onLogout }) {
     users: [],
     payments: [],
     waiterCalls: [],
+    suppliers: [],
   });
   const [active, setActive] = useState(user.role === "admin" ? "gestao" : "operacao");
   const [notice, setNotice] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   const canManage = ["admin", "gerente"].includes(user.role);
   const canReadInventory = ["admin", "gerente", "garcom"].includes(user.role);
@@ -687,6 +732,7 @@ function Workspace({ token, user, onLogout }) {
       const crmCustomersReq = canManage ? [api("/crm/customers", {}, token).catch(() => [])] : [];
       const crmEventsReq = canManage ? [api("/crm/events", {}, token).catch(() => [])] : [];
       const usersReq = canManage ? [api("/users", {}, token).catch(() => [])] : [];
+      const suppliersReq = canManage ? [api("/inventory/suppliers", {}, token).catch(() => [])] : [];
       const paymentsReq = [api("/orders/payments", {}, token).catch(() => [])];
       const waiterCallsReq = user.role === "garcom" ? [api("/public/waiter-calls").catch(() => [])] : [];
 
@@ -697,6 +743,7 @@ function Workspace({ token, user, onLogout }) {
         ...crmCustomersReq,
         ...crmEventsReq,
         ...usersReq,
+        ...suppliersReq,
         ...paymentsReq,
         ...waiterCallsReq,
       ]);
@@ -707,6 +754,7 @@ function Workspace({ token, user, onLogout }) {
       const customersData = canManage ? (result[idx++] || []) : [];
       const eventsData = canManage ? (result[idx++] || []) : [];
       const usersData = canManage ? (result[idx++] || []) : [];
+      const suppliersData = canManage ? (result[idx++] || []) : [];
       const paymentsData = result[idx++] || [];
       const waiterCallsData = user.role === "garcom" ? (result[idx++] || []) : [];
 
@@ -722,6 +770,7 @@ function Workspace({ token, user, onLogout }) {
         users: usersData,
         payments: paymentsData,
         waiterCalls: waiterCallsData,
+        suppliers: suppliersData,
       });
     } catch (err) {
       if (err?.status === 401) {
@@ -831,7 +880,10 @@ function Workspace({ token, user, onLogout }) {
     if (user.role === "admin") {
       return [
         { id: "gestao", label: "Gestao", icon: Boxes },
-        { id: "cadastros", label: "Cadastros", icon: Users },
+        { id: "produtos", label: "Produtos", icon: ShoppingBag },
+        { id: "fornecedores", label: "Fornecedores", icon: Boxes },
+        { id: "clientes", label: "Clientes CRM", icon: MessageCircle },
+        { id: "usuarios", label: "Usuarios", icon: Users },
       ];
     }
     const base = [{ id: "operacao", label: "Operacao", icon: ClipboardList }];
@@ -851,14 +903,33 @@ function Workspace({ token, user, onLogout }) {
   }, [tabs, active]);
 
   return (
-    <main className={`app-shell role-${user.role}`}>
+    <main className={`app-shell role-${user.role} ${isSidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
         <div>
           <div className="sidebar-title">
-            <Utensils size={22} />
-            <span>Restaurantos</span>
+            <div className="sidebar-brand-main">
+              <Utensils size={22} />
+              <span>Restaurantos</span>
+            </div>
+            {user.role === "admin" && (
+              <button
+                className="sidebar-collapse-btn"
+                onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+                aria-label={isSidebarCollapsed ? "Expandir menu lateral" : "Minimizar menu lateral"}
+                title={isSidebarCollapsed ? "Expandir menu" : "Minimizar menu"}
+              >
+                {isSidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+              </button>
+            )}
           </div>
           <p>{state.tenant?.name || "Carregando restaurante"}</p>
+          {user.role === "admin" && (
+            <div className="sidebar-user-card">
+              <span>Logado como</span>
+              <strong>{user.name}</strong>
+              <small>{roleLabels[user.role]} - {user.email}</small>
+            </div>
+          )}
           {user.role === "garcom" && (
             <div className="waiter-alert-box sidebar-alert-box">
               <button
@@ -910,7 +981,7 @@ function Workspace({ token, user, onLogout }) {
               <button key={tab.id} className={active === tab.id ? "active" : ""} onClick={() => setActive(tab.id)}>
                 <span className="nav-tab-content">
                   <span className="nav-tab-left">
-                    <Icon size={18} /> {tab.label}
+                    <Icon size={18} /> <span className="nav-label">{tab.label}</span>
                   </span>
                   {tab.id === "operacao" && waiterAlertCount > 0 && (
                     <span className="nav-alert-emoji" title={`${waiterAlertCount} chamado(s) pendente(s)`}>
@@ -922,8 +993,8 @@ function Workspace({ token, user, onLogout }) {
             );
           })}
         </nav>
-        <button className={`ghost header-refresh-btn ${isRefreshing ? "is-refreshing" : ""}`} onClick={() => load()}>
-          <RefreshCw size={17} /> {isRefreshing ? "Atualizando" : "Atualizar"}
+        <button className="ghost header-refresh-btn" onClick={onLogout}>
+          <LogOut size={17} /> <span className="refresh-label">Sair</span>
         </button>
       </aside>
 
@@ -940,9 +1011,6 @@ function Workspace({ token, user, onLogout }) {
             {canManage && <span className="pill">Gestao liberada</span>}
             {canCheckout && <span className="pill">Caixa liberado</span>}
           </div>
-          <button className="secondary profile-logout-btn" onClick={onLogout}>
-            <LogOut size={15} /> Sair
-          </button>
           {user.role !== "garcom" && (
           <div className="topbar-actions">
             {user.role === "garcom" && (
@@ -975,7 +1043,10 @@ function Workspace({ token, user, onLogout }) {
         {active === "cozinha" && <KitchenTvScreen state={state} token={token} runAction={runAction} />}
         {active === "caixa" && <Cashier state={state} token={token} runAction={runAction} />}
         {active === "gestao" && <Management state={state} />}
-        {active === "cadastros" && <Registrations state={state} token={token} runAction={runAction} />}
+        {active === "cadastros" && <Registrations state={state} token={token} runAction={runAction} section="cadastros" />}
+        {["produtos", "fornecedores", "clientes", "usuarios"].includes(active) && (
+          <Registrations state={state} token={token} runAction={runAction} section={active} />
+        )}
       </section>
     </main>
   );
@@ -1832,15 +1903,7 @@ function Operation({ state, token, runAction, refresh, notify }) {
                           className="favorite-product-card"
                           onClick={() => addDraftItem(item.id)}
                         >
-                          <img
-                            src={item.image_url || FALLBACK_MENU_IMAGE}
-                            alt={item.name}
-                            onError={(event) => {
-                              if (event.currentTarget.src !== FALLBACK_MENU_IMAGE) {
-                                event.currentTarget.src = FALLBACK_MENU_IMAGE;
-                              }
-                            }}
-                          />
+                          <ProductPhoto src={item.image_url} alt={item.name} crop={item.image_crop} className="favorite-photo" />
                           <span>{item.name}</span>
                           <small>{money(item.price)}</small>
                         </button>
@@ -2837,77 +2900,743 @@ function Management({ state }) {
   );
 }
 
-function Registrations({ state, token, runAction }) {
+function Registrations({ state, token, runAction, section = "produtos" }) {
+  const defaultProduct = {
+    name: "",
+    category: "Pratos Principais",
+    description: "",
+    image_url: "",
+    image_crop: { x: 50, y: 50, zoom: 1 },
+    price: "",
+    recipe: [],
+  };
+  const [tab, setTab] = useState(section);
   const [employee, setEmployee] = useState({ name: "", email: "", password: "", role: "garcom" });
-  const [product, setProduct] = useState({ name: "", category: "Massas", price: "" });
+  const [editingUserId, setEditingUserId] = useState(null);
+  const [supplier, setSupplier] = useState({ name: "", email: "", whatsapp: "" });
+  const [editingSupplierId, setEditingSupplierId] = useState(null);
+  const [ingredient, setIngredient] = useState({
+    name: "",
+    unit: "kg",
+    stock: "",
+    critical_level: "",
+    expires_at: "",
+    supplier_id: "",
+  });
+  const [editingIngredientId, setEditingIngredientId] = useState(null);
+  const [recipeDraft, setRecipeDraft] = useState({ ingredient_id: "", quantity: "" });
+  const [product, setProduct] = useState(defaultProduct);
+  const [editingProductId, setEditingProductId] = useState(null);
+  const [isImageCropOpen, setIsImageCropOpen] = useState(false);
+  const productFileInputRef = useRef(null);
+
+  useEffect(() => {
+    setTab(section);
+  }, [section]);
+
+  const productCategories = [
+    "Entradas",
+    "Acompanhamentos",
+    "Pratos Principais",
+    "Bebidas",
+    "Sobremesas",
+    "Outros",
+  ];
+
+  const customerInsights = state.customers.map((customer) => {
+    const orders = state.orders.filter((order) => order.customer_id === customer.id);
+    const itemMap = new Map();
+    orders.forEach((order) => {
+      (order.items || []).forEach((item) => {
+        const current = itemMap.get(item.name) || { name: item.name, qty: 0, value: 0 };
+        current.qty += Number(item.quantity || 0);
+        current.value += Number(item.subtotal || 0);
+        itemMap.set(item.name, current);
+      });
+    });
+    const paidOrders = orders.filter((order) => order.status === "paid");
+    const totalSpent = orders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+    const favorite = Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty)[0];
+    const lastOrder = orders
+      .slice()
+      .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+    return {
+      ...customer,
+      orders,
+      totalSpent,
+      paidCount: paidOrders.length,
+      averageTicket: orders.length ? totalSpent / orders.length : 0,
+      favorite,
+      lastOrder,
+      items: Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty),
+    };
+  });
+
+  function resetProductForm() {
+    setEditingProductId(null);
+    setProduct(defaultProduct);
+    setIsImageCropOpen(false);
+    clearProductFileInput();
+  }
+
+  function clearProductFileInput() {
+    if (productFileInputRef.current) {
+      productFileInputRef.current.value = "";
+    }
+  }
+
+  function editProduct(item) {
+    setTab("produtos");
+    setEditingProductId(item.id);
+    setProduct({
+      name: item.name || "",
+      category: item.category || "Pratos Principais",
+      description: item.description || "",
+      image_url: item.image_url || "",
+      image_crop: getImageCrop(item.image_crop),
+      price: item.price || "",
+      recipe: item.recipe || [],
+    });
+    setIsImageCropOpen(Boolean(item.image_url));
+  }
+
+  function handleProductImageFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      clearProductFileInput();
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      setProduct((current) => ({
+        ...current,
+        image_url: String(reader.result || ""),
+        image_crop: getImageCrop(current.image_crop),
+      }));
+      setIsImageCropOpen(true);
+      clearProductFileInput();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function removeProductImage() {
+    setProduct((current) => ({
+      ...current,
+      image_url: "",
+      image_crop: { x: 50, y: 50, zoom: 1 },
+    }));
+    setIsImageCropOpen(false);
+    clearProductFileInput();
+  }
+
+  function cancelProductImageChange() {
+    const original = state.menu.find((item) => item.id === editingProductId);
+    setProduct((current) => ({
+      ...current,
+      image_url: original?.image_url || "",
+      image_crop: getImageCrop(original?.image_crop),
+    }));
+    setIsImageCropOpen(Boolean(original?.image_url));
+    clearProductFileInput();
+  }
+
+  function updateProductCrop(field, value) {
+    setProduct((current) => ({
+      ...current,
+      image_crop: {
+        ...getImageCrop(current.image_crop),
+        [field]: Number(value),
+      },
+    }));
+  }
+
+  async function saveProduct() {
+    const payload = {
+      ...product,
+      price: parseDecimalInput(product.price),
+      recipe: (product.recipe || []).map((item) => ({
+        ingredient_id: item.ingredient_id,
+        quantity: parseDecimalInput(item.quantity),
+      })),
+    };
+    const ok = await runAction(
+      () =>
+        editingProductId
+          ? api(`/menu/${editingProductId}`, { method: "PATCH", body: JSON.stringify(payload) }, token)
+          : api("/menu", { method: "POST", body: JSON.stringify(payload) }, token),
+      editingProductId ? "Produto atualizado no cardapio." : "Produto criado no cardapio.",
+    );
+    if (ok) resetProductForm();
+  }
+
+  function buildWhatsAppLink(customer) {
+    const phone = String(customer.whatsapp || "").replace(/\D/g, "");
+    const favorite = customer.favorite?.name || "seu prato favorito";
+    const message = `Ola ${customer.name}, aqui e do Viva Massa Cantina. Preparamos uma promocao exclusiva para voce voltar e aproveitar ${favorite}.`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  }
+
+  const pageCopy = {
+    produtos: {
+      eyebrow: "Cardapio digital",
+      title: "Produtos",
+      text: "Adicione, edite, remova produtos e mantenha imagens, precos e descricoes do cardapio.",
+    },
+    fornecedores: {
+      eyebrow: "Suprimentos",
+      title: "Fornecedores",
+      text: "Consulte parceiros, contatos e insumos vinculados para compras e reposicao.",
+    },
+    clientes: {
+      eyebrow: "CRM e fidelizacao",
+      title: "Clientes CRM",
+      text: "Veja quem acessou o cardapio digital, historico de pedidos e preferencia de consumo.",
+    },
+    usuarios: {
+      eyebrow: "Permissoes",
+      title: "Usuarios",
+      text: "Cadastre, edite e remova funcionarios com permissoes por perfil.",
+    },
+    cadastros: {
+      eyebrow: "Central administrativa",
+      title: "Cadastros e relacionamento",
+      text: "Gerencie cardapio, imagens, fornecedores, equipe e clientes capturados pelo cardapio digital.",
+    },
+  };
+  const currentCopy = pageCopy[tab] || pageCopy.cadastros;
+  const isDeviceProductImage = String(product.image_url || "").startsWith("data:image");
+
+  function resetEmployeeForm() {
+    setEditingUserId(null);
+    setEmployee({ name: "", email: "", password: "", role: "garcom" });
+  }
+
+  function editUser(item) {
+    setTab("usuarios");
+    setEditingUserId(item.id);
+    setEmployee({ name: item.name || "", email: item.email || "", password: "", role: item.role || "garcom" });
+  }
+
+  async function saveUser() {
+    const payload = {
+      name: employee.name,
+      email: employee.email,
+      role: employee.role,
+      ...(employee.password ? { password: employee.password } : {}),
+    };
+    const ok = await runAction(
+      () =>
+        editingUserId
+          ? api(`/users/${editingUserId}`, { method: "PATCH", body: JSON.stringify(payload) }, token)
+          : api("/users", { method: "POST", body: JSON.stringify({ ...payload, password: employee.password }) }, token),
+      editingUserId ? "Usuario atualizado com sucesso." : "Usuario criado com permissoes aplicadas.",
+    );
+    if (ok) resetEmployeeForm();
+  }
+
+  function resetSupplierForm() {
+    setEditingSupplierId(null);
+    setSupplier({ name: "", email: "", whatsapp: "" });
+  }
+
+  function editSupplier(item) {
+    setTab("fornecedores");
+    setEditingSupplierId(item.id);
+    setSupplier({
+      name: item.name || "",
+      email: item.email || "",
+      whatsapp: item.whatsapp || "",
+    });
+  }
+
+  async function saveSupplier() {
+    const ok = await runAction(
+      () =>
+        editingSupplierId
+          ? api(`/inventory/suppliers/${editingSupplierId}`, { method: "PATCH", body: JSON.stringify(supplier) }, token)
+          : api("/inventory/suppliers", { method: "POST", body: JSON.stringify(supplier) }, token),
+      editingSupplierId ? "Fornecedor atualizado." : "Fornecedor cadastrado.",
+    );
+    if (ok) resetSupplierForm();
+  }
+
+  function addRecipeIngredient() {
+    const parsedQuantity = parseDecimalInput(recipeDraft.quantity);
+    if (!recipeDraft.ingredient_id || parsedQuantity <= 0) return;
+    setProduct((current) => {
+      const nextRecipe = [...(current.recipe || [])];
+      const existingIndex = nextRecipe.findIndex((item) => item.ingredient_id === recipeDraft.ingredient_id);
+      const nextItem = { ingredient_id: recipeDraft.ingredient_id, quantity: parsedQuantity };
+      if (existingIndex >= 0) nextRecipe[existingIndex] = nextItem;
+      else nextRecipe.push(nextItem);
+      return { ...current, recipe: nextRecipe };
+    });
+    setRecipeDraft({ ingredient_id: "", quantity: "" });
+  }
+
+  function removeRecipeIngredient(ingredientId) {
+    setProduct((current) => ({
+      ...current,
+      recipe: (current.recipe || []).filter((item) => item.ingredient_id !== ingredientId),
+    }));
+  }
+
+  function resetIngredientForm() {
+    setEditingIngredientId(null);
+    setIngredient({ name: "", unit: "kg", stock: "", critical_level: "", expires_at: "", supplier_id: "" });
+  }
+
+  function editIngredient(item) {
+    setEditingIngredientId(item.id);
+    setIngredient({
+      name: item.name || "",
+      unit: item.unit || "kg",
+      stock: item.stock ?? "",
+      critical_level: item.critical_level ?? "",
+      expires_at: item.expires_at || "",
+      supplier_id: item.supplier_id || "",
+    });
+  }
+
+  async function saveIngredient() {
+    const payload = {
+      ...ingredient,
+      stock: parseDecimalInput(ingredient.stock),
+      critical_level: parseDecimalInput(ingredient.critical_level),
+      supplier_id: ingredient.supplier_id || null,
+    };
+    const ok = await runAction(
+      () =>
+        editingIngredientId
+          ? api(`/inventory/ingredients/${editingIngredientId}`, { method: "PATCH", body: JSON.stringify(payload) }, token)
+          : api("/inventory/ingredients", { method: "POST", body: JSON.stringify(payload) }, token),
+      editingIngredientId ? "Insumo atualizado no estoque." : "Insumo cadastrado no estoque.",
+    );
+    if (ok) resetIngredientForm();
+  }
 
   return (
-    <div className="grid two">
-      <section className="panel">
-        <h3>
-          <Users size={18} /> Funcionarios e permissoes
-        </h3>
-        <div className="form-row stacked">
-          <input placeholder="Nome" value={employee.name} onChange={(e) => setEmployee({ ...employee, name: e.target.value })} />
-          <input placeholder="Login/e-mail" value={employee.email} onChange={(e) => setEmployee({ ...employee, email: e.target.value })} />
-          <input placeholder="Senha" value={employee.password} onChange={(e) => setEmployee({ ...employee, password: e.target.value })} />
-          <select value={employee.role} onChange={(e) => setEmployee({ ...employee, role: e.target.value })}>
-            <option value="garcom">Garcom</option>
-            <option value="caixa">Caixa</option>
-            <option value="gerente">Gerente</option>
-            <option value="admin">Admin</option>
-          </select>
-          <button
-            className="primary compact"
-            onClick={() =>
-              runAction(
-                () => api("/users", { method: "POST", body: JSON.stringify(employee) }, token),
-                "Usuario criado com permissoes aplicadas.",
-              )
-            }
-          >
-            <Plus size={16} /> Criar usuario
-          </button>
+    <div className="admin-registers">
+      <section className="admin-hero compact">
+        <div>
+          <span className="admin-eyebrow">{currentCopy.eyebrow}</span>
+          <h2>{currentCopy.title}</h2>
+          <p>{currentCopy.text}</p>
         </div>
-        <div className="list slim">
-          {state.users.map((item) => (
-            <article className="list-card" key={item.id}>
-              <div><strong>{item.name}</strong><p>{item.email}</p></div>
-              <span className="pill">{roleLabels[item.role]}</span>
-            </article>
-          ))}
-        </div>
+        {section === "cadastros" && (
+          <div className="period-toggle registers-tabs">
+            {[
+              ["produtos", "Produtos"],
+              ["fornecedores", "Fornecedores"],
+              ["clientes", "Clientes CRM"],
+              ["usuarios", "Usuarios"],
+            ].map(([id, label]) => (
+              <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
-      <section className="panel">
-        <h3>
-          <ShoppingBag size={18} /> Produtos e cardapio
-        </h3>
-        <div className="form-row stacked">
-          <input placeholder="Produto" value={product.name} onChange={(e) => setProduct({ ...product, name: e.target.value })} />
-          <input placeholder="Categoria" value={product.category} onChange={(e) => setProduct({ ...product, category: e.target.value })} />
-          <input placeholder="Preco" type="number" value={product.price} onChange={(e) => setProduct({ ...product, price: e.target.value })} />
-          <button
-            className="primary compact"
-            onClick={() =>
-              runAction(
-                () => api("/menu", { method: "POST", body: JSON.stringify({ ...product, price: Number(product.price), recipe: [] }) }, token),
-                "Produto criado no cardapio.",
-              )
-            }
-          >
-            <Plus size={16} /> Criar produto
-          </button>
+      {tab === "produtos" && (
+        <div className="register-grid">
+          <section className="admin-panel product-editor">
+            <header>
+              <h3>{editingProductId ? "Editar produto" : "Novo produto"}</h3>
+              {editingProductId && (
+                <button className="secondary compact" onClick={resetProductForm}>
+                  <X size={15} /> Cancelar edicao
+                </button>
+              )}
+            </header>
+            <div className="product-editor-scroll">
+              <div className="product-preview-card">
+                <ProductPhoto src={product.image_url} alt="Previa do produto" crop={product.image_crop} className="preview-photo" />
+                <div>
+                  <span>{product.category || "Categoria"}</span>
+                  <strong>{product.name || "Nome do produto"}</strong>
+                  <p>{product.description || "Descricao do prato, bebida ou sobremesa."}</p>
+                  <b>{money(Number(product.price || 0))}</b>
+                </div>
+              </div>
+              <div className="form-row stacked">
+              <input placeholder="Nome do produto" value={product.name} onChange={(e) => setProduct({ ...product, name: e.target.value })} />
+              <select value={product.category} onChange={(e) => setProduct({ ...product, category: e.target.value })}>
+                {productCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select>
+              <input placeholder="Preco" type="number" min="0" step="0.01" value={product.price} onChange={(e) => setProduct({ ...product, price: e.target.value })} />
+              <div className="product-image-source">
+                <label>
+                  <span>Imagem por URL</span>
+                  <input
+                    placeholder={isDeviceProductImage ? "Imagem carregada do dispositivo" : "https://..."}
+                    value={isDeviceProductImage ? "" : product.image_url}
+                    onChange={(e) => {
+                      setProduct({ ...product, image_url: e.target.value, image_crop: getImageCrop(product.image_crop) });
+                      setIsImageCropOpen(Boolean(e.target.value));
+                    }}
+                  />
+                </label>
+                <label className="product-file-picker">
+                  <ImageIcon size={16} />
+                  <span>Adicionar do dispositivo</span>
+                  <input ref={productFileInputRef} type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onChange={handleProductImageFile} />
+                </label>
+                {product.image_url && (
+                  <div className="image-actions-row">
+                    <button type="button" className="primary compact" onClick={() => setIsImageCropOpen(false)}>
+                      Usar imagem
+                    </button>
+                    <button type="button" className="secondary compact" onClick={() => setIsImageCropOpen((prev) => !prev)}>
+                      {isImageCropOpen ? "Ocultar corte" : "Ajustar corte"}
+                    </button>
+                    <button type="button" className="danger-button compact" onClick={removeProductImage}>
+                      Remover imagem
+                    </button>
+                    <button type="button" className="secondary compact" onClick={cancelProductImageChange}>
+                      Cancelar imagem
+                    </button>
+                  </div>
+                )}
+                {product.image_url && isImageCropOpen && (
+                  <div className="image-crop-controls">
+                    <div className="crop-preview">
+                      <ProductPhoto src={product.image_url} alt="Previa de corte" crop={product.image_crop} className="crop-photo" />
+                    </div>
+                    <label>
+                      <span>Zoom</span>
+                      <input type="range" min="1" max="2" step="0.01" value={getImageCrop(product.image_crop).zoom} onChange={(e) => updateProductCrop("zoom", e.target.value)} />
+                    </label>
+                    <label>
+                      <span>Horizontal</span>
+                      <input type="range" min="0" max="100" step="1" value={getImageCrop(product.image_crop).x} onChange={(e) => updateProductCrop("x", e.target.value)} />
+                    </label>
+                    <label>
+                      <span>Vertical</span>
+                      <input type="range" min="0" max="100" step="1" value={getImageCrop(product.image_crop).y} onChange={(e) => updateProductCrop("y", e.target.value)} />
+                    </label>
+                  </div>
+                )}
+              </div>
+              <div className="recipe-editor">
+                <div className="recipe-editor-head">
+                  <strong>Ficha tecnica do produto</strong>
+                  <span>Quantidade usada em 1 unidade do prato/bebida</span>
+                </div>
+                <div className="recipe-add-row">
+                  <select value={recipeDraft.ingredient_id} onChange={(e) => setRecipeDraft({ ...recipeDraft, ingredient_id: e.target.value })}>
+                    <option value="">Selecionar ingrediente</option>
+                    {state.inventory.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    placeholder="Qtd usada"
+                    value={recipeDraft.quantity}
+                    onChange={(e) => setRecipeDraft({ ...recipeDraft, quantity: e.target.value })}
+                  />
+                  <button type="button" className="secondary compact" onClick={addRecipeIngredient}>
+                    <Plus size={15} /> Vincular
+                  </button>
+                </div>
+                <div className="recipe-list">
+                  {(product.recipe || []).map((recipeItem) => {
+                    const ingredientItem = state.inventory.find((item) => item.id === recipeItem.ingredient_id);
+                    return (
+                      <article key={recipeItem.ingredient_id} className="recipe-chip">
+                        <div>
+                          <strong>{ingredientItem?.name || "Ingrediente removido"}</strong>
+                          <span>{recipeItem.quantity} {ingredientItem?.unit || "un"} por unidade</span>
+                        </div>
+                        <button type="button" className="danger-button compact" onClick={() => removeRecipeIngredient(recipeItem.ingredient_id)}>
+                          Remover
+                        </button>
+                      </article>
+                    );
+                  })}
+                  {!(product.recipe || []).length && (
+                    <p className="empty">Sem ficha tecnica. Este produto nao baixara estoque automaticamente.</p>
+                  )}
+                </div>
+              </div>
+              <textarea placeholder="Descricao do produto" value={product.description} onChange={(e) => setProduct({ ...product, description: e.target.value })} />
+              <button className="primary compact" onClick={saveProduct}>
+                {editingProductId ? <Save size={16} /> : <Plus size={16} />}
+                {editingProductId ? "Salvar alteracoes" : "Adicionar produto"}
+              </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="admin-panel product-catalog-panel">
+            <header><h3>Produtos cadastrados</h3><span>{state.menu.length} ativos</span></header>
+            <div className="admin-product-grid">
+              {state.menu.map((item) => (
+                <article className="admin-product-card" key={item.id}>
+                  <ProductPhoto src={item.image_url} alt={item.name} crop={item.image_crop} className="admin-photo" />
+                  <div>
+                    <span>{item.category}</span>
+                    <strong>{item.name}</strong>
+                    <p>{item.description || "Sem descricao cadastrada."}</p>
+                    <b>{money(item.price)}</b>
+                  </div>
+                  <div className="product-card-actions">
+                    <button className="secondary compact" onClick={() => editProduct(item)}>
+                      <Edit3 size={14} /> Editar
+                    </button>
+                    <button
+                      className="danger-button compact"
+                      onClick={() =>
+                        runAction(
+                          () => api(`/menu/${item.id}`, { method: "DELETE" }, token),
+                          "Produto removido do cardapio.",
+                        )
+                      }
+                    >
+                      <Trash2 size={14} /> Remover
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section className="admin-panel inventory-editor-panel">
+            <header>
+              <h3>{editingIngredientId ? "Editar insumo" : "Estoque geral de insumos"}</h3>
+              <span>{state.inventory.length} itens</span>
+            </header>
+            <div className="form-row stacked inventory-form">
+              <input placeholder="Ingrediente / insumo" value={ingredient.name} onChange={(e) => setIngredient({ ...ingredient, name: e.target.value })} />
+              <select value={ingredient.unit} onChange={(e) => setIngredient({ ...ingredient, unit: e.target.value })}>
+                <option value="kg">kg</option>
+                <option value="g">g</option>
+                <option value="l">l</option>
+                <option value="ml">ml</option>
+                <option value="un">un</option>
+              </select>
+              <input type="number" min="0" step="0.001" placeholder="Estoque atual" value={ingredient.stock} onChange={(e) => setIngredient({ ...ingredient, stock: e.target.value })} />
+              <input type="number" min="0" step="0.001" placeholder="Nivel critico" value={ingredient.critical_level} onChange={(e) => setIngredient({ ...ingredient, critical_level: e.target.value })} />
+              <input type="date" value={ingredient.expires_at} onChange={(e) => setIngredient({ ...ingredient, expires_at: e.target.value })} />
+              <select value={ingredient.supplier_id} onChange={(e) => setIngredient({ ...ingredient, supplier_id: e.target.value })}>
+                <option value="">Sem fornecedor</option>
+                {state.suppliers.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+              <button className="primary compact" onClick={saveIngredient}>
+                {editingIngredientId ? <Save size={16} /> : <Plus size={16} />}
+                {editingIngredientId ? "Salvar insumo" : "Adicionar insumo"}
+              </button>
+              {editingIngredientId && (
+                <button className="secondary compact" onClick={resetIngredientForm}>
+                  <X size={16} /> Cancelar
+                </button>
+              )}
+            </div>
+            <div className="inventory-stock-grid">
+              {state.inventory.map((item) => {
+                const supplierItem = state.suppliers.find((supplierItem) => supplierItem.id === item.supplier_id);
+                const isCritical = Number(item.stock) <= Number(item.critical_level);
+                return (
+                  <article className={`inventory-stock-card ${isCritical ? "is-critical" : ""}`} key={item.id}>
+                    <div>
+                      <strong>{item.name}</strong>
+                      <p>{item.stock} {item.unit} em estoque - minimo {item.critical_level} {item.unit}</p>
+                      <span>{supplierItem?.name || "Sem fornecedor"} | vence {item.expires_at}</span>
+                    </div>
+                    <div className="inventory-actions">
+                      <button className="secondary compact" onClick={() => editIngredient(item)}>
+                        <Edit3 size={14} /> Editar
+                      </button>
+                      <button
+                        className="danger-button compact"
+                        onClick={() =>
+                          runAction(
+                            () => api(`/inventory/ingredients/${item.id}`, { method: "DELETE" }, token),
+                            "Insumo removido.",
+                          )
+                        }
+                      >
+                        <Trash2 size={14} /> Excluir
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
         </div>
-        <div className="list slim">
-          {state.menu.map((item) => (
-            <article className="list-card" key={item.id}>
-              <div><strong>{item.name}</strong><p>{item.category}</p></div>
-              <span className="pill">{money(item.price)}</span>
-            </article>
-          ))}
-        </div>
-      </section>
+      )}
+
+      {tab === "fornecedores" && (
+        <section className="admin-panel">
+          <header>
+            <h3>{editingSupplierId ? "Editar fornecedor" : "Fornecedores e contatos"}</h3>
+            <span>{state.suppliers.length} parceiros</span>
+          </header>
+          <div className="form-row stacked supplier-form">
+            <input placeholder="Nome do fornecedor" value={supplier.name} onChange={(e) => setSupplier({ ...supplier, name: e.target.value })} />
+            <input placeholder="E-mail comercial" value={supplier.email} onChange={(e) => setSupplier({ ...supplier, email: e.target.value })} />
+            <input placeholder="WhatsApp com DDD" value={supplier.whatsapp} onChange={(e) => setSupplier({ ...supplier, whatsapp: e.target.value })} />
+            <button className="primary compact" onClick={saveSupplier}>
+              {editingSupplierId ? <Save size={16} /> : <Plus size={16} />}
+              {editingSupplierId ? "Salvar fornecedor" : "Adicionar fornecedor"}
+            </button>
+            {editingSupplierId && (
+              <button className="secondary compact" onClick={resetSupplierForm}>
+                <X size={16} /> Cancelar
+              </button>
+            )}
+          </div>
+          <div className="supplier-grid">
+            {state.suppliers.map((supplier) => {
+              const suppliedItems = state.inventory.filter((item) => item.supplier_id === supplier.id);
+              return (
+                <article className="supplier-card" key={supplier.id}>
+                  <div className="supplier-icon"><ShoppingBag size={22} /></div>
+                  <div>
+                    <strong>{supplier.name}</strong>
+                    <p>{supplier.email}</p>
+                    <p>{supplier.whatsapp}</p>
+                  </div>
+                  <div className="supplier-items">
+                    {suppliedItems.map((item) => (
+                      <span key={item.id}>{item.name}: {item.stock} {item.unit}</span>
+                    ))}
+                  </div>
+                  <a className="secondary compact" href={`https://wa.me/${String(supplier.whatsapp).replace(/\D/g, "")}`} target="_blank" rel="noreferrer">
+                    <MessageCircle size={15} /> WhatsApp
+                  </a>
+                  <div className="supplier-actions">
+                    <button className="secondary compact" onClick={() => editSupplier(supplier)}>
+                      <Edit3 size={14} /> Editar
+                    </button>
+                    <button
+                      className="danger-button compact"
+                      onClick={() =>
+                        runAction(
+                          () => api(`/inventory/suppliers/${supplier.id}`, { method: "DELETE" }, token),
+                          "Fornecedor removido.",
+                        )
+                      }
+                    >
+                      <Trash2 size={14} /> Excluir
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {tab === "clientes" && (
+        <section className="admin-panel crm-panel">
+          <header><h3>Clientes do cardapio digital</h3><span>{customerInsights.length} leads</span></header>
+          <div className="crm-grid">
+            {customerInsights.map((customer) => (
+              <article className="crm-customer-card" key={customer.id}>
+                <div className="crm-customer-head">
+                  <div>
+                    <strong>{customer.name}</strong>
+                    <p>{customer.whatsapp}</p>
+                  </div>
+                  <span className="pill">{customer.orders.length} pedido(s)</span>
+                </div>
+                <div className="crm-metrics">
+                  <span><b>{money(customer.totalSpent)}</b><small>consumo total</small></span>
+                  <span><b>{money(customer.averageTicket)}</b><small>ticket medio</small></span>
+                  <span><b>{customer.favorite?.name || "Sem favorito"}</b><small>mais consumido</small></span>
+                </div>
+                <div className="crm-orders-list">
+                  {(customer.orders.length ? customer.orders : []).slice(0, 4).map((order) => (
+                    <div key={order.id}>
+                      <strong>{order.id} - {money(order.total)}</strong>
+                      <p>{(order.items || []).map((item) => `${item.quantity}x ${item.name}`).join(", ")}</p>
+                    </div>
+                  ))}
+                  {!customer.orders.length && <p className="empty">Cliente ainda nao enviou pedido pelo cardapio.</p>}
+                </div>
+                <div className="crm-favorites">
+                  {customer.items.slice(0, 4).map((item) => (
+                    <span key={item.name}>{item.qty}x {item.name}</span>
+                  ))}
+                </div>
+                <a className="primary compact" href={buildWhatsAppLink(customer)} target="_blank" rel="noreferrer">
+                  <MessageCircle size={15} /> Promocao no WhatsApp
+                </a>
+              </article>
+            ))}
+            {!customerInsights.length && <p className="empty">Nenhum cliente capturado ainda pelo cardapio digital.</p>}
+          </div>
+        </section>
+      )}
+
+      {tab === "usuarios" && (
+        <section className="admin-panel">
+          <header>
+            <h3>{editingUserId ? "Editar funcionario" : "Funcionarios e permissoes"}</h3>
+            <span>{state.users.length} usuarios</span>
+          </header>
+          <div className="form-row stacked admin-user-form">
+            <input placeholder="Nome" value={employee.name} onChange={(e) => setEmployee({ ...employee, name: e.target.value })} />
+            <input placeholder="Login/e-mail" value={employee.email} onChange={(e) => setEmployee({ ...employee, email: e.target.value })} />
+            <input
+              placeholder={editingUserId ? "Nova senha (opcional)" : "Senha"}
+              value={employee.password}
+              onChange={(e) => setEmployee({ ...employee, password: e.target.value })}
+            />
+            <select value={employee.role} onChange={(e) => setEmployee({ ...employee, role: e.target.value })}>
+              <option value="garcom">Garcom</option>
+              <option value="caixa">Caixa</option>
+              <option value="gerente">Gerente</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button className="primary compact" onClick={saveUser}>
+              {editingUserId ? <Save size={16} /> : <Plus size={16} />}
+              {editingUserId ? "Salvar usuario" : "Criar usuario"}
+            </button>
+            {editingUserId && (
+              <button className="secondary compact" onClick={resetEmployeeForm}>
+                <X size={16} /> Cancelar
+              </button>
+            )}
+          </div>
+          <div className="list slim">
+            {state.users.map((item) => (
+              <article className="list-card" key={item.id}>
+                <div><strong>{item.name}</strong><p>{item.email}</p></div>
+                <div className="user-card-actions">
+                  <span className="pill">{roleLabels[item.role]}</span>
+                  <button className="secondary compact" onClick={() => editUser(item)}>
+                    <Edit3 size={14} /> Editar
+                  </button>
+                  <button
+                    className="danger-button compact"
+                    onClick={() =>
+                      runAction(
+                        () => api(`/users/${item.id}`, { method: "DELETE" }, token),
+                        "Usuario removido.",
+                      )
+                    }
+                  >
+                    <Trash2 size={14} /> Remover
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -8,3 +8,10 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str
     role: Role
+
+
+class UserUpdate(BaseModel):
+    name: str | None = None
+    email: EmailStr | None = None
+    password: str | None = None
+    role: Role | None = None
